@@ -83,5 +83,3 @@ internal static class BarWaveProbes{
   settings.Close();app.Dock.Close();File.WriteAllText(Path.Combine(store.Root,"barwave-results.json"),JsonSerializer.Serialize(results,new JsonSerializerOptions{WriteIndented=true}));
  }
 }
-
-

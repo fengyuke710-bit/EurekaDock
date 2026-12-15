@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -11,10 +11,12 @@ public sealed class DockItem {
  public string Arguments {get;set;}="";
  public string? Icon {get;set;}
  public bool Hidden {get;set;}
+ [System.Text.Json.Serialization.JsonIgnore]
  public bool Available => Target.StartsWith("shell:",StringComparison.OrdinalIgnoreCase)||Target.StartsWith("::{")||File.Exists(Target)||Directory.Exists(Target);
  public override string ToString()=>Name+(Hidden?L.P(" · 已隐藏"," · Hidden"):"")+(Available?"":L.T("  · 找不到目标"));
 }
 public sealed class Configuration {
+ public bool DarkMode {get;set;}
  public string Language {get;set;}="zh-CN";
  public int QuickColumns {get;set;}=3;
  public int QuickRows {get;set;}=3;
@@ -22,6 +24,7 @@ public sealed class Configuration {
  public bool DockEnabled {get;set;}=true;
  public bool ShowAccessories {get;set;}=true;
  public bool SuspendWhenCovered {get;set;}=true;
+ public string GameExecutables {get;set;}="";
  public int Version {get;set;}=1;
  public double IconSize {get;set;}=40.1320754716981;
  public string IconClickFeedback {get;set;}="default";
@@ -56,6 +59,7 @@ public sealed class Configuration {
  public double Damping {get;set;}=20;
  public List<DockItem> Items {get;set;}=new();
  public void Validate() {
+  GameExecutables ??= "";
   if(IconClickFeedback!="default"&&IconClickFeedback!="bounce")IconClickFeedback="default";
   if(IconDisplayEffect!="default"&&IconDisplayEffect!="reflection")IconDisplayEffect="default";
   if(MusicStyle!="line"&&MusicStyle!="bars")MusicStyle="line";
@@ -114,15 +118,37 @@ public sealed class Store {
   string temporary=Main+".tmp";
   File.WriteAllText(temporary,JsonSerializer.Serialize(Config,Json)); Read(temporary);
   if(File.Exists(Main)) {
-   bool valid; try { Read(Main); valid=true; } catch { valid=false; }
-   if(valid) File.Copy(Main,Backup,true); else Preserve(Main);
-  }
-  File.Move(temporary,Main,true);
+   bool valid;
+   try{Read(Main);valid=true;}
+   catch(Exception ex) when(ex is JsonException or InvalidDataException){valid=false;}
+   if(valid)File.Replace(temporary,Main,Backup);
+   else {Preserve(Main);File.Move(temporary,Main);}
+  }else File.Move(temporary,Main);
   if(!File.Exists(Backup)) File.Copy(Main,Backup);
   Changed?.Invoke();
  }
  public string Verify() { Read(Main); Read(Backup); return L.T("主配置与备份校验通过。"); }
 }
+// Exact damped oscillator for underdamped, critical and overdamped settings.
+// Using elapsed seconds keeps the same trajectory at 60, 144 and 240 Hz.
+internal static class MotionSpring {
+ internal static void Advance(ref double position,ref double velocity,double target,double stiffness,double damping,double dt){
+  if(dt<=0||(position==target&&velocity==0))return;
+  double a=damping*.5, discriminant=stiffness-a*a;
+  double c=1, s=dt;
+  if(discriminant>1e-8){
+   double w=Math.Sqrt(discriminant);
+   c=Math.Cos(w*dt);s=Math.Sin(w*dt)/w;
+  }else if(discriminant< -1e-8){
+   double w=Math.Sqrt(-discriminant);
+   c=Math.Cosh(w*dt);s=Math.Sinh(w*dt)/w;
+  }
+  double x=position-target, decay=Math.Exp(-a*dt);
+  position=target+decay*(x*c+(velocity+a*x)*s);
+  velocity=decay*(velocity*c-(a*velocity+stiffness*x)*s);
+ }
+}
+
 // Units are slots and seconds, independent of monitor DPI and rendering framework.
 public sealed class Carousel {
  double wheelRemainder;
@@ -146,7 +172,13 @@ public sealed class Carousel {
  public void Step(double dt,double spring=100,double damping=20) {
   if(Dragging) return;
   dt=Math.Clamp(dt,0,.05);
-  while(dt>0) { double h=Math.Min(dt,1.0/240); Velocity+=(spring*(Target-Position)-damping*Velocity)*h; Position+=Velocity*h;if(!infinite){double bounded=Bound(Position);if(bounded!=Position){Position=bounded;Velocity=0;}} reboundVelocity+=(-220*rebound-22*reboundVelocity)*h;rebound+=reboundVelocity*h;if(Math.Abs(rebound)>.28){rebound=Math.Sign(rebound)*.28;reboundVelocity=0;}dt-=h; }
+  MotionSpring.Advance(ref Position,ref Velocity,Target,spring,damping,dt);
+  if(!infinite){
+   double bounded=Bound(Position);
+   if(bounded!=Position){Position=bounded;Velocity=0;}
+  }
+  MotionSpring.Advance(ref rebound,ref reboundVelocity,0,220,22,dt);
+  if(Math.Abs(rebound)>.28){rebound=Math.Sign(rebound)*.28;reboundVelocity=0;}
   if(Math.Abs(rebound)<.0001&&Math.Abs(reboundVelocity)<.001)rebound=reboundVelocity=0;
   if(!Moving) { Position=Target; Velocity=0; }
  }
@@ -184,13 +216,10 @@ public sealed class PopSpring {
  public void Kick(double velocity)=>Velocity+=velocity;
  public void Step(double dt) {
   dt=Math.Clamp(dt,0,.05);
-  while(dt>0) {double h=Math.Min(dt,1.0/240);Velocity+=(230*(Target-Value)-18*Velocity)*h;Value+=Velocity*h;dt-=h;}
+  double position=Value,velocity=Velocity;
+  MotionSpring.Advance(ref position,ref velocity,Target,230,18,dt);
+  Value=position;Velocity=velocity;
   if(Target==0&&Value<=0) {Value=0;Velocity=0;}
   if(!Moving) {Value=Target;Velocity=0;}
  }
 }
-
-
-
-
-

@@ -106,4 +106,3 @@ internal static class Probes {
   public void Dispose()=>window.Close();
  }
 }
-

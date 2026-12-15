@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 namespace EurekaDock;
@@ -108,9 +108,10 @@ internal static class L {
   ["已从备份恢复。"]=("已从备份恢复。","Restored from backup."),
   ["备份也无效，已保留。"]=("备份也无法读取，原文件已保留。","The backup could not be read either. The original file has been kept."),
   ["主配置与备份校验通过。"]=("主配置和备份均正常。","The main configuration and backup are valid."),
+  [MusicAudio.MutedStatus]=("已连接播放设备，系统已静音或音量为零。","Playback device connected. Windows is muted or at zero volume."),
   ["已关闭"]=("已关闭","Off"),
   ["已连接系统默认播放设备"]=("已连接默认播放设备","Connected to the default playback device"),
-  ["音频采集暂不可用，请重新开启"]=("暂时无法读取声音，请关闭后重新启用线性音浪。","Audio is unavailable. Turn the visualizer off and on again."),
+  ["音频采集暂不可用，请重新开启"]=("暂时无法读取声音，请关闭后重新启用音乐律动。","Audio is unavailable. Turn the visualizer off and on again."),
  };
  internal static string AudioStatus {get {var s=MusicAudio.Status;if(s.StartsWith("等待可用播放设备（"))return P("等待可用播放设备：","Waiting for a playback device: ")+s["等待可用播放设备（".Length..].TrimEnd((char)0xff09);return T(s);}}
 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Linq;
@@ -15,6 +15,7 @@ internal sealed class QuickBarWindow:Window {
  readonly QuickMorph morph=new(){IsHitTestVisible=false};
  Point anchorLocal;Rect destination;
  readonly ScaleTransform scale=new();
+ readonly TranslateTransform slide=new();
  readonly PopSpring spring=new();
  readonly Stopwatch clock=Stopwatch.StartNew();
  readonly List<(HoverResponse response,ScaleTransform transform)> hovers=new();
@@ -37,7 +38,7 @@ internal sealed class QuickBarWindow:Window {
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string? name);
  public QuickBarWindow(DockWindow owner) {
   dock=owner;Owner=owner;WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=null;ShowInTaskbar=false;ShowActivated=false;ResizeMode=ResizeMode.NoResize;Topmost=false;
-  var canvas=new Canvas();Content=canvas;canvas.Children.Add(morph);canvas.Children.Add(tray);tray.RenderTransform=scale;
+  var canvas=new Canvas();Content=canvas;canvas.Children.Add(morph);canvas.Children.Add(tray);var transform=new TransformGroup();transform.Children.Add(scale);transform.Children.Add(slide);tray.RenderTransform=transform;
   tray.CornerRadius=new CornerRadius(14);tray.BorderThickness=new Thickness(1);tray.BorderBrush=Brushes.Transparent;
   tray.Background=Brushes.Transparent;
   tray.MouseMove+=(s,e)=>{if(iconGrid!=null)HoverAt(Mouse.GetPosition(iconGrid));};
@@ -82,7 +83,7 @@ internal sealed class QuickBarWindow:Window {
    var button=new Button{Template=iconTemplate,FocusVisualStyle=null,Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),ToolTip=item.ToString(),Content=view};
    button.Click+=(s,e)=>{if(c.IconClickFeedback=="bounce")feedback[index]=clock.Elapsed.TotalSeconds;Dismiss();dock.Launch(item);};slot.Children.Add(button);
   }
-  var contents=new Grid();contents.Children.Add(grid);if(c.QuickItems.Count==0)contents.Children.Add(new TextBlock{Text=L.T("在设置 → 快捷栏中添加应用"),TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(10),Foreground=Brushes.DarkSlateGray});
+  var contents=new Grid();contents.Children.Add(grid);if(visible.Count==0)contents.Children.Add(new TextBlock{Text=L.T("在设置 → 快捷栏中添加应用"),TextWrapping=TextWrapping.Wrap,TextAlignment=TextAlignment.Center,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(10),Foreground=Brushes.DarkSlateGray});
   var paddedContents=new Border{Padding=new Thickness(side,above,side,below),Child=contents};
   var viewport=new ScrollViewer{Content=paddedContents,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
   viewport.ScrollChanged+=(s,e)=>{if(tray.IsMouseOver&&iconGrid!=null)HoverAt(Mouse.GetPosition(iconGrid));};tray.Child=viewport;
@@ -105,14 +106,14 @@ internal sealed class QuickBarWindow:Window {
   double amount=Expansion(spring.Value),unit=dock.Accessories.Unit;
   var rect=QuickMorph.Bounds(anchorLocal,destination,unit,amount);
   scale.ScaleX=rect.Width/tray.Width;scale.ScaleY=rect.Height/tray.Height;
-  Canvas.SetLeft(tray,rect.Left);Canvas.SetTop(tray,rect.Top);
+  slide.X=rect.Left-destination.Left;slide.Y=rect.Top-destination.Top;
   tray.Opacity=1;tray.IsHitTestVisible=opened&&amount>.6;
   morph.Update(anchorLocal,rect,unit,spring.Value,amount);
   if(tray.Child!=null)tray.Child.Opacity=DockAccessories.Smooth((amount-.18)/.55);
  }
  void Frame(object? sender,EventArgs e){
-  double now=clock.Elapsed.TotalSeconds,dt=now-last;spring.Step(dt*.75);last=now;
-  ApplyReveal();dock.Accessories.InvalidateVisual();
+  double now=clock.Elapsed.TotalSeconds,dt=now-last;last=now;
+  if(spring.Moving){spring.Step(dt*.75);ApplyReveal();}
   var c=App.Store.Config;double pitch=c.IconSize+c.Gap;bool moving=false;
   for(int i=0;i<hovers.Count;i++){
    double target=0;
@@ -145,4 +146,3 @@ internal sealed class QuickMorph:FrameworkElement {
   }
  }
 }
-

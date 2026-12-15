@@ -10,26 +10,78 @@ namespace EurekaDock;
 internal sealed class MusicAudio:IDisposable {
  [DllImport("EurekaDock.Native.dll")] static extern int MusicOpen(out IntPtr handle);
  [DllImport("EurekaDock.Native.dll")] static extern int MusicReadSpectrum(IntPtr handle,[Out] float[] bands);
- [DllImport("EurekaDock.Native.dll")] static extern int MusicHasOtherAudio(IntPtr handle);
+ [DllImport("EurekaDock.Native.dll")] static extern int MusicOutputMuted(IntPtr handle);
  [DllImport("EurekaDock.Native.dll")] static extern void MusicClose(IntPtr handle);
- readonly ManualResetEvent stop=new(false);readonly Thread thread;
- readonly Action<float[]> consume;readonly Action<bool>? activity;int disposed;
+ readonly ManualResetEvent stop=new(false);
+ readonly Thread thread;
+ readonly Action<float[]> consume;
+ int disposed;
+ internal const string MutedStatus="已连接，系统已静音";
  internal static string Status {get;private set;}="已关闭";
  internal static event Action? StatusChanged;
- static void SetStatus(string text){if(Status==text)return;Status=text;StatusChanged?.Invoke();}
- internal MusicAudio(Action<float[]> consumer,Action<bool>? activityChanged=null){consume=consumer;activity=activityChanged;thread=new Thread(Run){IsBackground=true,Name="EurekaDock system audio"};thread.Start();}
- void Run(){IntPtr handle=IntPtr.Zero;int previousError=0;var bands=new float[48];var sent=new float[48];long nextActivityCheck=0;
-  try{while(!stop.WaitOne(0)){
-   if(handle==IntPtr.Zero){int result=MusicOpen(out handle);if(result<0){SetStatus("等待可用播放设备（"+result.ToString("X8")+"）");if(previousError!=result){App.Store.Log("Music loopback: 0x"+result.ToString("X8"));previousError=result;}consume(new float[48]);if(stop.WaitOne(1500))break;continue;}SetStatus("已连接系统默认播放设备");previousError=0;}
-   int hr=MusicReadSpectrum(handle,bands);if(hr<0){MusicClose(handle);handle=IntPtr.Zero;consume(new float[48]);activity?.Invoke(false);if(stop.WaitOne(500))break;continue;}bool changed=false;for(int i=0;i<48;i++)changed|=Math.Abs(bands[i]-sent[i])>.00001f;if(changed){consume((float[])bands.Clone());Array.Copy(bands,sent,48);}if(activity!=null&&Environment.TickCount64>=nextActivityCheck){int active=MusicHasOtherAudio(handle);if(active>=0)activity(active!=0);nextActivityCheck=Environment.TickCount64+250;}if(stop.WaitOne(16))break;
-  }}catch(Exception ex){App.Store.Log("Music capture: "+ex);SetStatus("音频采集暂不可用，请重新开启");consume(new float[48]);}
-  finally{if(handle!=IntPtr.Zero)MusicClose(handle);SetStatus("已关闭");}
+ static void SetStatus(string text){
+  if(Status==text)return;
+  Status=text;StatusChanged?.Invoke();
  }
- public void Dispose(){if(Interlocked.Exchange(ref disposed,1)!=0)return;stop.Set();if(thread.Join(1500))stop.Dispose();}
+ internal MusicAudio(Action<float[]> consumer){
+  consume=consumer;
+  thread=new Thread(Run){IsBackground=true,Name="EurekaDock system audio"};
+  thread.Start();
+ }
+ void Run(){
+  IntPtr handle=IntPtr.Zero;
+  int previousError=0,quietSamples=0;
+  var bands=new float[48];var sent=new float[48];
+  long nextStatus=0;
+  bool failed=false;
+  try{
+   while(!stop.WaitOne(0)){
+    if(handle==IntPtr.Zero){
+     int result=MusicOpen(out handle);
+     if(result<0){
+      SetStatus("等待可用播放设备（"+result.ToString("X8")+"）");
+      if(previousError!=result){App.Store.Log("Music loopback: 0x"+result.ToString("X8"));previousError=result;}
+      consume(new float[48]);
+      if(stop.WaitOne(1500))break;
+      continue;
+     }
+     previousError=0;nextStatus=0;quietSamples=0;
+    }
+    int hr=MusicReadSpectrum(handle,bands);
+    if(hr<0){
+     MusicClose(handle);handle=IntPtr.Zero;consume(new float[48]);Array.Clear(sent);
+     if(stop.WaitOne(500))break;
+     continue;
+    }
+    if(Environment.TickCount64>=nextStatus){
+     SetStatus(MusicOutputMuted(handle)==1?MutedStatus:"已连接系统默认播放设备");
+     nextStatus=Environment.TickCount64+900;
+    }
+    bool changed=false,quiet=true;
+    for(int i=0;i<48;i++){
+     changed|=Math.Abs(bands[i]-sent[i])>.00001f;
+     quiet&=bands[i]<.00015f;
+    }
+    if(changed){consume((float[])bands.Clone());Array.Copy(bands,sent,48);}
+    quietSamples=quiet?Math.Min(30,quietSamples+1):0;
+    // Stay inside the 100 ms capture buffer even while the device is silent.
+    if(stop.WaitOne(quietSamples>=30?36:16))break;
+   }
+  }catch(Exception ex){
+   failed=true;App.Store.Log("Music capture: "+ex);consume(new float[48]);
+  }finally{
+   if(handle!=IntPtr.Zero)MusicClose(handle);
+   SetStatus(failed?"音频采集暂不可用，请重新开启":"已关闭");
+  }
+ }
+ public void Dispose(){
+  if(Interlocked.Exchange(ref disposed,1)!=0)return;
+  stop.Set();if(thread.Join(1500))stop.Dispose();
+ }
 }
 internal sealed class MusicWindow:Window {
  readonly DockWindow dock;internal readonly MusicLine Line=new();internal readonly MusicBars Bars=new();readonly DispatcherTimer fullscreenTimer=new(){Interval=TimeSpan.FromMilliseconds(700)};MusicAudio? audio;MediaInfoReader? media;bool disposed,revealAudio,restorePausedTrack;
- internal Func<bool> FullscreenCheck=FullscreenGuard.IsActive;
+ internal Func<bool> FullscreenCheck=GameScene.IsActive;
  internal bool FullscreenPaused {get;private set;}
  internal bool WorkersRunning=>audio!=null||media!=null;
  internal bool CaptureRunning=>audio!=null;
@@ -81,6 +133,10 @@ internal sealed class MusicWindow:Window {
 }
 internal sealed class MusicLine:FrameworkElement {
  readonly double[] target=new double[24],level=new double[24];readonly Stopwatch time=Stopwatch.StartNew();double last,phase;bool rendering;
+ readonly TranslateTransform travel=new();
+ readonly double[] halfWave=new double[197];
+ Pen? glow,stroke;
+ Brush? ink;
  internal bool Animating=>rendering;internal double Energy {get{double sum=0;foreach(double x in level)sum+=x;return sum;}}
  internal double BandLevel(int index)=>level[index];
  internal void Feed(float[] incoming){
@@ -103,7 +159,8 @@ internal sealed class MusicLine:FrameworkElement {
   double p=x*25-1;int i=(int)Math.Floor(p);double t=p-i;
   double V(int index)=>index<0||index>=24?0:level[index];
   // Uniform cubic B-spline: continuous first and second derivatives at joins.
-  return (V(i-1)*Math.Pow(1-t,3)+V(i)*(3*t*t*t-6*t*t+4)+V(i+1)*(-3*t*t*t+3*t*t+3*t+1)+V(i+2)*t*t*t)/6;
+  double u=1-t;
+  return (V(i-1)*u*u*u+V(i)*(3*t*t*t-6*t*t+4)+V(i+1)*(-3*t*t*t+3*t*t+3*t+1)+V(i+2)*t*t*t)/6;
  }
  internal double SymmetricDisplacement(double distance){
   double d=Math.Clamp(Math.Abs(distance),0,1),source=.05+.95*d;
@@ -120,27 +177,48 @@ internal sealed class MusicLine:FrameworkElement {
   return (surrounding*(1-.55*gatheredWeight)*(1-centerWeight)+centerPeak*centerWeight)*edge;
  }
  internal double Displacement(double x)=>SymmetricDisplacement((x-.5)*2);
- internal void Refresh(){InvalidateVisual();if(Energy>.001)Wake();}
+ internal void Refresh(){ink=null;InvalidateVisual();if(Energy>.001)Wake();}
  void Wake(){if(rendering)return;rendering=true;last=time.Elapsed.TotalSeconds;CompositionTarget.Rendering+=Frame;}
- void Frame(object? s,EventArgs e){double now=time.Elapsed.TotalSeconds,dt=Math.Clamp(now-last,0,.05);last=now;for(int i=0;i<24;i++){double rate=target[i]>level[i]?90:26;level[i]+=(target[i]-level[i])*(1-Math.Exp(-rate*dt));if(Math.Abs(level[i])<.0001&&target[i]==0)level[i]=0;}phase+=dt*1.5;InvalidateVisual();if(Energy<.001&&Array.TrueForAll(target,x=>x==0)){Array.Clear(level);CompositionTarget.Rendering-=Frame;rendering=false;InvalidateVisual();}}
+ void Frame(object? s,EventArgs e){double now=time.Elapsed.TotalSeconds,dt=Math.Clamp(now-last,0,.05);last=now;double attack=1-Math.Exp(-90*dt),release=1-Math.Exp(-26*dt);for(int i=0;i<24;i++){level[i]+=(target[i]-level[i])*(target[i]>level[i]?attack:release);if(Math.Abs(level[i])<.0001&&target[i]==0)level[i]=0;}phase=(phase+dt*1.5)%10;InvalidateVisual();if(Energy<.001&&Array.TrueForAll(target,x=>x==0)){Array.Clear(level);CompositionTarget.Rendering-=Frame;rendering=false;InvalidateVisual();}}
  internal void Stop(){CompositionTarget.Rendering-=Frame;rendering=false;Array.Clear(target);Array.Clear(level);InvalidateVisual();}
  internal void Suspend(){CompositionTarget.Rendering-=Frame;rendering=false;}
- protected override void OnRender(DrawingContext dc){base.OnRender(dc);if(ActualWidth<2)return;double center=Baseline,amplitude=App.Store.Config.MusicAmplitude;
-  var geometry=new StreamGeometry();using(var g=geometry.Open()){
-   for(int i=0;i<=392;i++){double x=i/392.0;var point=new Point(x*ActualWidth,center-amplitude*Displacement(x));if(i==0)g.BeginFigure(point,false,false);else g.LineTo(point,true,false);}
-  }geometry.Freeze();
-  var brush=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(1,0)};
-  var palette=App.Store.Config.MusicColorMode=="custom"?App.Store.Config.MusicGradient.ConvertAll(WaveColors.Parse).ToArray():null;
-  int samples=App.Store.Config.MusicColorMode=="original"?12:120;
-  for(int i=0;i<=samples;i++){double x=i/(double)samples;var color=WaveColors.Sample(App.Store.Config,x*2-phase*.10,palette);color.A=(byte)(150+Math.Min(1,Energy)*70);brush.GradientStops.Add(new GradientStop(color,x));}brush.Freeze();
-  dc.PushOpacity(.13);dc.DrawGeometry(null,new Pen(brush,6),geometry);dc.Pop();var pen=new Pen(brush,1.8){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round};pen.Freeze();dc.DrawGeometry(null,pen,geometry);
+ void PrepareInk(){
+  var c=App.Store.Config;
+  if(c.MusicColorMode=="solid")ink=new SolidColorBrush(WaveColors.Parse(c.MusicColor));
+  else{
+   // Paint one seamless period, then translate it. Never allocate a fresh
+   // palette, gradient stops or pens for an ordinary animation frame.
+   var brush=new LinearGradientBrush{
+    StartPoint=new Point(0,0),EndPoint=new Point(.5,0),
+    SpreadMethod=GradientSpreadMethod.Repeat,RelativeTransform=travel
+   };
+   var palette=c.MusicColorMode=="custom"?c.MusicGradient.ConvertAll(WaveColors.Parse).ToArray():null;
+   int samples=palette==null?24:palette.Length*12;
+   for(int i=0;i<=samples;i++){
+    double x=i/(double)samples;
+    brush.GradientStops.Add(new GradientStop(WaveColors.Sample(c,x,palette),x));
+   }
+   ink=brush;
+  }
+  glow=new Pen(ink,6);
+  stroke=new Pen(ink,1.8){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round};
+ }
+ protected override void OnRender(DrawingContext dc){
+  base.OnRender(dc);if(ActualWidth<2)return;
+  double center=Baseline,amplitude=App.Store.Config.MusicAmplitude;
+  if(ink==null)PrepareInk();
+  if(ink is LinearGradientBrush)travel.X=phase*.05;
+  ink!.Opacity=(150+Math.Min(1,Energy)*70)/255;
+  // Both halves use the same displacement samples, including the center crest.
+  int half=halfWave.Length-1;
+  for(int i=0;i<=half;i++)halfWave[i]=center-amplitude*SymmetricDisplacement(i/(double)half);
+  var geometry=new StreamGeometry();
+  using(var g=geometry.Open()){
+   g.BeginFigure(new Point(0,halfWave[half]),false,false);
+   for(int i=1;i<=half*2;i++)g.LineTo(new Point(ActualWidth*i/(2*half),halfWave[Math.Abs(i-half)]),true,false);
+  }
+  geometry.Freeze();
+  dc.PushOpacity(.13);dc.DrawGeometry(null,glow,geometry);dc.Pop();
+  dc.DrawGeometry(null,stroke,geometry);
  }
 }
-
-
-
-
-
-
-
-

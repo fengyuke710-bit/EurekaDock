@@ -47,6 +47,3 @@ internal static class ListProbes {
   window.Close();File.WriteAllText(Path.Combine(store.Root,"list-results.json"),JsonSerializer.Serialize(results,new JsonSerializerOptions{WriteIndented=true}));
  }
 }
-
-
-

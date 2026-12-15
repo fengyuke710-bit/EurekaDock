@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -7,7 +7,6 @@
     <Copyright>Copyright © 2026 EurekaOrette</Copyright>
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
@@ -16,8 +15,11 @@
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
 
-  <ItemGroup>
-    <EmbeddedResource Include="Assets\EurekaDock.ico" />
+  <PropertyGroup Condition="'$(IncludeProbes)' == 'true'">
+    <DefineConstants>$(DefineConstants);EUREKA_PROBES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IncludeProbes)' != 'true'">
+    <Compile Remove="*Probes.cs;FullscreenGuard.cs" />
   </ItemGroup>
 
 </Project>

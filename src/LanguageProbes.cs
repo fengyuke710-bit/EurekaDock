@@ -21,6 +21,14 @@ internal static class LanguageProbes {
   var before=JsonSerializer.Serialize(store.Config.Items)+JsonSerializer.Serialize(store.Config.QuickItems);
   var app=(App)Application.Current;app.Dock=new DockWindow();app.Dock.Show();
   var settings=new SettingsWindow();settings.Show();Pump();
+  void SwitchTheme(bool dark){
+   var toggle=Children(settings).OfType<CheckBox>().Single(x=>x.Name=="DarkModeToggle");
+   toggle.IsChecked=dark;toggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));Pump();
+   var persisted=new Store(store.Root);persisted.Load();
+   Check(persisted.Config.DarkMode==dark&&(((SolidColorBrush)settings.Background).Color.R<100)==dark,"theme applies and persists: "+dark);
+  }
+  Check(!store.Config.DarkMode,"light by default");
+  SwitchTheme(true);SwitchTheme(false);Shot(settings,Path.Combine(store.Root,"light.png"));SwitchTheme(true);
   var selector=Children(settings).OfType<ComboBox>().Single();selector.SelectedIndex=1;Pump();
   Check(store.Config.Language=="en"&&settings.Title=="EurekaDock Settings","General language selector immediately translates window");
   var loaded=new Store(store.Root);loaded.Load();Check(loaded.Config.Language=="en","language persists to configuration");
@@ -47,7 +55,7 @@ internal static class LanguageProbes {
   }
   settings.SelectPage(0);settings.Width=780;settings.Height=520;Pump();Shot(settings,Path.Combine(store.Root,"en-small.png"));
   Check(before==JsonSerializer.Serialize(store.Config.Items)+JsonSerializer.Serialize(store.Config.QuickItems),"language changes preserve both app lists");
-  settings.Close();var reopened=new SettingsWindow();reopened.Show();Pump();Check(reopened.Title=="EurekaDock Settings","reopened Settings retains English");reopened.Close();
+  settings.Close();var reopened=new SettingsWindow();reopened.Show();Pump();Check(((SolidColorBrush)reopened.Background).Color.R<100,"dark on reopen");Check(reopened.Title=="EurekaDock Settings","reopened Settings retains English");reopened.Close();
   store.Config.Language="unknown";store.Config.Validate();Check(store.Config.Language=="zh-CN","unsupported language falls back safely");
   app.Dock.Close();File.WriteAllText(Path.Combine(store.Root,"language-results.json"),JsonSerializer.Serialize(results,new JsonSerializerOptions{WriteIndented=true}));
  }

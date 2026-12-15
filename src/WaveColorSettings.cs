@@ -48,7 +48,7 @@ internal sealed partial class SettingsWindow{
   int memoryIndex=0;var memory=new WrapPanel();section.Children.Add(memory);
   void Memory(){
    memory.Children.Clear();for(int i=0;i<10;i++){int slot=i;string? color=MemoryColors()[i];
-    var b=new Button{Content=(i+1).ToString(),Width=46,Height=32,Margin=new Thickness(0,8,6,0),Background=color==null?Brushes.White:new SolidColorBrush(WaveColors.Parse(color)),Foreground=color==null||ReadableDarkText(WaveColors.Parse(color))?Brushes.Black:Brushes.White,BorderBrush=i==memoryIndex?Brushes.DodgerBlue:Brushes.Gray,BorderThickness=new Thickness(i==memoryIndex?2:1),ToolTip=color??L.P("尚未保存颜色","No saved color")};
+    var b=new Button{Content=(i+1).ToString(),Width=46,Height=32,Margin=new Thickness(0,8,6,0),Background=color==null?(Brush)FindResource("Control"):new SolidColorBrush(WaveColors.Parse(color)),Foreground=color==null?(Brush)FindResource("Ink"):ReadableDarkText(WaveColors.Parse(color))?Brushes.Black:Brushes.White,BorderBrush=i==memoryIndex?Brushes.DodgerBlue:Brushes.Gray,BorderThickness=new Thickness(i==memoryIndex?2:1),ToolTip=color??L.P("尚未保存颜色","No saved color")};
     b.Click+=(s,e)=>{memoryIndex=slot;if(MemoryColors()[slot] is string saved)Recall(saved);Memory();};memory.Children.Add(b);
    }
   }
@@ -67,4 +67,3 @@ internal sealed partial class SettingsWindow{
   section.Children.Add(Button(L.P("应用自定义渐变","Use custom gradient"),()=>{Flush();mode.SelectedIndex=bars?1:2;}));
  }
 }
-

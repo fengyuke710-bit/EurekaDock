@@ -36,5 +36,3 @@ internal static class UsabilityProbes {
   window.Close();dock.Close();File.WriteAllText(Path.Combine(store.Root,"usability-results.json"),JsonSerializer.Serialize(results,new JsonSerializerOptions{WriteIndented=true}));
  }
 }
-
-

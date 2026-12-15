@@ -64,6 +64,72 @@ internal static class FullscreenProbes {
   };timer.Start();
  }
  static void Pump(int milliseconds){var frame=new DispatcherFrame();var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(milliseconds)};timer.Tick+=(s,e)=>{timer.Stop();frame.Continue=false;};timer.Start();Dispatcher.PushFrame(frame);}
+ internal static void RunGameWindow(string readyPath){
+  var window=new Window{
+   Title="EurekaDock game policy verification",WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,
+   Topmost=true,Background=System.Windows.Media.Brushes.White,
+   WindowStartupLocation=WindowStartupLocation.Manual,Left=0,Top=0,Width=300,Height=200
+  };
+  window.Show();
+  var screen=System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+  var dpi=System.Windows.Media.VisualTreeHelper.GetDpi(window);
+  window.Left=screen.Left/dpi.DpiScaleX;window.Top=screen.Top/dpi.DpiScaleY;
+  window.Width=screen.Width/dpi.DpiScaleX;window.Height=screen.Height/dpi.DpiScaleY;
+  window.Activate();
+  Application.Current.Dispatcher.BeginInvoke(()=>
+   File.WriteAllText(readyPath,new System.Windows.Interop.WindowInteropHelper(window).Handle.ToInt64().ToString()),
+   DispatcherPriority.ApplicationIdle);
+ }
+
+ internal static void RunGameScene(Store store){
+  var checks=new List<string>();
+  void Check(bool ok,string name){if(!ok)throw new Exception(name);checks.Add("PASS "+name);}
+  store.Load();
+  var config=store.Config;
+  config.MusicEnabled=false;
+  config.DockEnabled=true;
+  config.SuspendWhenCovered=true;
+  config.GameExecutables="";
+  Check(GameScene.MatchesGame(@"D:\Steam\steamapps\common\Sample\sample.exe","", ""),"Steam library recognizes a game");
+  Check(GameScene.MatchesGame(@"D:\Sample\sample.exe","UnityWndClass", ""),"Unity player class recognizes a game");
+  Check(!GameScene.MatchesGame(@"C:\Unity\Unity.exe","UnityWndClass", ""),"Unity editor keeps effects");
+  Check(!GameScene.MatchesGame(@"C:\Apps\browser.exe","Chrome_WidgetWin_1", ""),"browser window class keeps effects");
+  Check(GameScene.MatchesGame(@"D:\Sample\Sample.exe","", "Other.exe，sample.exe"),"manual EXE names are case insensitive");
+
+  var app=(App)Application.Current;
+  using var desktop=new DesktopLifecycle(app);
+  desktop.Start();
+  string phasePath=Path.Combine(store.Root,"game-window-phase.txt");
+  using var helper=Process.Start(new ProcessStartInfo(Environment.ProcessPath!){
+   UseShellExecute=false,
+   ArgumentList={"--game-window-probe","--data="+Path.Combine(store.Root,"helper"),"--coverage-phase="+phasePath}
+  })!;
+  try{
+   var deadline=Stopwatch.StartNew();
+   while((!File.Exists(phasePath)||!FullscreenGuard.IsProcessCovered((uint)helper.Id))&&
+    !helper.HasExited&&deadline.ElapsedMilliseconds<6500)Pump(30);
+   Check(File.Exists(phasePath)&&FullscreenGuard.IsProcessCovered((uint)helper.Id),"external ordinary app is genuinely fullscreen");
+   var helperWindow=new IntPtr(long.Parse(File.ReadAllText(phasePath)));
+   desktop.Covered=()=>GameScene.IsGameWindow(helperWindow);
+   Check(!desktop.Covered(),"ordinary fullscreen application is not a game");
+   desktop.Refresh();
+   Check(app.Dock!=null&&!desktop.Suspended,"fullscreen application keeps Dock running");
+   config.GameExecutables=Path.GetFileName(Environment.ProcessPath!);
+   Check(desktop.Covered(),"fullscreen executable on the game list is detected");
+   desktop.Refresh();
+   Check(app.Dock==null&&desktop.Suspended,"detected game pauses Dock");
+   config.SuspendWhenCovered=false;
+   desktop.Refresh();
+   Check(app.Dock!=null,"Dock override works in a game");
+   config.GameExecutables="";
+   desktop.Refresh();
+   Check(app.Dock!=null,"Dock remains active after game");
+  }finally{
+   if(!helper.HasExited){helper.Kill();helper.WaitForExit(3000);}
+  }
+  File.WriteAllText(Path.Combine(store.Root,"game-scene-results.json"),JsonSerializer.Serialize(checks,new JsonSerializerOptions{WriteIndented=true}));
+ }
+
  internal static void Run(Store store){
   var checks=new List<string>();void Check(bool ok,string name){if(!ok)throw new Exception(name);checks.Add("PASS "+name);}
   var screen=new Rectangle(0,0,2560,1440);
@@ -168,12 +234,12 @@ internal static class FullscreenProbes {
   background=true;desktop.Refresh();
   var switchSettings=new SettingsWindow();switchSettings.Show();switchSettings.UpdateLayout();
   System.Windows.Controls.CheckBox SuspendToggle()=>VisualChildren(switchSettings).OfType<System.Windows.Controls.CheckBox>().Single(c=>c.Name=="SuspendWhenCoveredToggle");
-  var toggle=SuspendToggle();Check(toggle.IsChecked==true&&toggle.Content.ToString()!.Contains("全屏"),"General exposes the enabled coverage suspension switch in Chinese");
+  var toggle=SuspendToggle();Check(toggle.IsChecked==true&&toggle.Content.ToString()!.Contains("游戏"),"General exposes the enabled coverage suspension switch in Chinese");
   toggle.IsChecked=false;toggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));Pump(1100);
   Check(!store.Config.SuspendWhenCovered&&app.Dock?.IsVisible==true&&!desktop.Suspended,"turning off the settings switch immediately restores widgets even while coverage remains active");
   var reloaded=new Store(store.Root);reloaded.Load();Check(!reloaded.Config.SuspendWhenCovered&&reloaded.Config.Items.Count==store.Config.Items.Count,"switch state persists without changing the configured apps");
   switchSettings.ChangeLanguage("en");switchSettings.UpdateLayout();
-  Check(SuspendToggle().Content.ToString()!.Contains("fullscreen")&&SuspendToggle().IsChecked==false,"English General uses the same persisted switch");
+  Check(SuspendToggle().Content.ToString()!.Contains("games")&&SuspendToggle().IsChecked==false,"English General uses the same persisted switch");
   toggle=SuspendToggle();toggle.IsChecked=true;toggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));Pump(80);
   Check(store.Config.SuspendWhenCovered&&app.Dock==null&&desktop.Suspended&&MusicAudio.Status=="已关闭","turning the switch back on closes covered windows and stops music workers immediately");
   switchSettings.Close();if(ReferenceEquals(app.MainWindow,switchSettings))app.MainWindow=null;
@@ -198,4 +264,3 @@ internal static class FullscreenProbes {
   desktop.Dispose();  File.WriteAllText(Path.Combine(store.Root,"fullscreen-results.json"),JsonSerializer.Serialize(checks,new JsonSerializerOptions{WriteIndented=true}));
  }
 }
-

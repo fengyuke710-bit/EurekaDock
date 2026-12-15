@@ -41,3 +41,6 @@ Visual QA includes Dock reflection and bounce, both settings languages, Quick Pa
 The running runtime and initialized portable ZIP are synchronized after validation; installed and archived application files match the tested build. Personal configuration and application lists remain unchanged. Git stores the preceding version and the new checkpoint; source and documentation are synchronized to the existing public MIT-licensed GitHub repository.
 
 Reflection pixels are prepared only when icon resources/effect settings change. Idle icons have no animation timer; music visualization continues to use its separate existing workers. Quick Panel launch feedback runs during the panel's normal closing animation rather than delaying target launch or panel dismissal.
+
+## 2026-12-15 · 设置主题与桌面体验
+设置 → 常规新增深色模式开关可即时切换并记住选择。设置页、编辑窗口、应用列表和快捷栏网格共用主题色。 公开版通过双语、默认配置、交互和游戏场景四组测试。

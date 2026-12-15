@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -37,7 +37,7 @@ internal sealed class DockWindow : Window {
  internal void ToggleQuickBar() {quickBar??=new QuickBarWindow(this);quickBar.Toggle();}
  internal bool DesktopAttached=>attached;
  internal bool MenuOpen {get=>menuOpen;set {menuOpen=value; if(!value) {RefreshVisibility();Surface.RefreshHover();Accessories.RefreshHover();}}}
- public DockWindow(bool prepareReveal=false) {
+ public DockWindow(bool prepareReveal=false,bool managed=false) {
   if(prepareReveal)BeginReveal();
   Title="EurekaDock"; WindowStyle=WindowStyle.None; AllowsTransparency=true; Background=Brushes.Transparent;
   ShowInTaskbar=false; ShowActivated=false; ResizeMode=ResizeMode.NoResize; Topmost=false;
@@ -57,7 +57,7 @@ internal sealed class DockWindow : Window {
   };
   Loaded+=(s,e)=>RefreshVisibility();
   IsVisibleChanged+=(s,e)=>SyncMusic();
-  App.Store.Changed+=Reload;
+  if(!managed)App.Store.Changed+=Reload;
   Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChanged;
   Closing+=(s,e)=> {closing=true;music?.Close();music=null;quickBar?.Close();quickBar=null;attachRetry.Stop();if(attached) {Native.DetachDesktop(hwnd);attached=false;}};
   Closed+=(s,e)=> { App.Store.Changed-=Reload; Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChanged; if(hook!=IntPtr.Zero) Native.UnhookWinEvent(hook); Surface.Dispose(); Accessories.Dispose(); };
@@ -110,7 +110,9 @@ internal sealed class DockWindow : Window {
   if(music!=null)music.Opacity=1;
   RefreshVisibility();
  }
- internal void Reload() {
+ internal void Reload()=>ApplyLayout(false);
+ internal void PreviewLayout()=>ApplyLayout(true);
+ void ApplyLayout(bool preview) {
   if(closing)return;
   quickBar?.Dismiss();
   var c=App.Store.Config;
@@ -122,7 +124,7 @@ internal sealed class DockWindow : Window {
   Accessories.Margin=new Thickness(0,0,0,reflection);
   baseLeft=screen.X/dpi.DpiScaleX+(screenWidth-baseWidth)/2;
   anchorTop=screen.Y/dpi.DpiScaleY+screenHeight*c.VerticalFraction-logicalHeight-headroom;
-  Surface.Reload();
+  if(preview)Surface.PreviewLayout();else Surface.Reload();
   Accessories.Reload();
   RefreshVisibility();
  }
@@ -147,13 +149,19 @@ internal sealed class DockSurface : FrameworkElement {
  readonly Dictionary<int,FogFrame> reflectionFrames=new();
  readonly Dictionary<Guid,double> bounces=new();
  readonly List<(Rect rect,DockItem item)> hits=new();
+ readonly List<int> expiredSlots=new();
+ readonly List<Guid> expiredBounces=new();
+ static readonly SolidColorBrush HitBrush=CreateHitBrush();
+ static SolidColorBrush CreateHitBrush(){var b=new SolidColorBrush(Color.FromArgb(1,0,0,0));b.Freeze();return b;}
+ readonly HoverResponse pressFeedback=new();
  readonly Stopwatch time=Stopwatch.StartNew();
  readonly DispatcherTimer hold=new();
  List<DockItem> items=new();
  bool rendering,pressed,dragged,backgroundSuspended,resourcesReleased,revealPaused;
  internal bool BackgroundAnimating=>rendering;
  internal int CachedIconCount=>iconCache.Count;
- double lastFrame,downX,startPosition,lastX,lastMove,dragVelocity;
+ double lastFrame,downX,lastX,lastMove,dragVelocity,velocityDistance;
+ bool interrupted;
  double? hover;
  DockItem? pressedItem;
  Configuration C=>App.Store.Config;
@@ -191,6 +199,12 @@ internal sealed class DockSurface : FrameworkElement {
   if(C.IconDisplayEffect=="reflection")foreach(var icon in icons.Values)if(icon!=null)_=icon.Reflection;
   InvalidateVisual();Wake();
  }
+ internal void PreviewLayout(){ConfigureMotion();InvalidateVisual();Wake();}
+ void TrimSlots<T>(Dictionary<int,T> cache,int start,int end){
+  expiredSlots.Clear();
+  foreach(int slot in cache.Keys)if(slot<start||slot>end)expiredSlots.Add(slot);
+  foreach(int slot in expiredSlots)cache.Remove(slot);
+ }
  void ConfigureMotion()=>Motion.Configure(C.InfiniteCarousel,items.Count,Math.Max(0,(ActualWidth-C.IconSize-4)/(2*Pitch)));
  internal void Scroll(double slots,bool vertical=true) {if(revealPaused||Owner.MenuOpen||pressed) return;Motion.Wheel(vertical&&C.ReverseWheel?-slots:slots);Wake();}
  internal void RefreshHover() {hover=IsMouseOver?Mouse.GetPosition(this).X:null;Wake();}
@@ -215,15 +229,21 @@ internal sealed class DockSurface : FrameworkElement {
   int slots=(int)Math.Ceiling(ActualWidth/Pitch/2)+2,baseSlot=(int)Math.Floor(-Motion.VisualPosition);
   // Track each icon's current position even while the carousel is moving.
   // Keep the response state across settling so there is no restore transition.
-  bool enabled=hover.HasValue&&!pressed&&!Owner.MenuOpen;
+  bool enabled=hover.HasValue&&!dragged&&!Owner.MenuOpen;
+  pressFeedback.Step(pressed&&!dragged&&pressedItem!=null ? .055 : 0,dt);
+  hoverMoving|=pressFeedback.Moving;
   for(int j=baseSlot-slots;j<=baseSlot+slots;j++) {
    if(!hoverResponses.TryGetValue(j,out var response))hoverResponses[j]=response=new HoverResponse();
    double target=0;
    if(enabled&&(C.InfiniteCarousel||(j>=0&&j<items.Count))) {double x=ActualWidth/2+(j+Motion.VisualPosition)*Pitch,d=(x-hover!.Value)/(Pitch*1.1);target=(C.HoverScale-1)*Math.Exp(-d*d*1.6);}
    response.Step(target,dt);hoverMoving|=response.Moving;
   }
-  foreach(int j in hoverResponses.Keys.Where(j=>j<baseSlot-slots||j>baseSlot+slots).ToArray())hoverResponses.Remove(j);
-  if(bounces.Count>0)foreach(var id in bounces.Where(p=>now-p.Value>=IconEffects.BounceDuration).Select(p=>p.Key).ToArray())bounces.Remove(id);
+  TrimSlots(hoverResponses,baseSlot-slots,baseSlot+slots);
+  if(bounces.Count>0){
+   expiredBounces.Clear();
+   foreach(var entry in bounces)if(now-entry.Value>=IconEffects.BounceDuration)expiredBounces.Add(entry.Key);
+   foreach(var id in expiredBounces)bounces.Remove(id);
+  }
   InvalidateVisual();
   if((!Motion.Moving||Motion.Dragging)&&!hoverMoving&&bounces.Count==0) {CompositionTarget.Rendering-=Frame;rendering=false;}
  }
@@ -231,7 +251,8 @@ internal sealed class DockSurface : FrameworkElement {
  DockItem? Hit(Point p)=>hits.LastOrDefault(h=>h.rect.Contains(p)).item;
  void Down(object s,MouseButtonEventArgs e) {
   if(Owner.MenuOpen)return;
-  var p=e.GetPosition(this); pressed=true;dragged=false;pressedItem=Hit(p); downX=lastX=p.X;startPosition=Motion.Position;
+  var p=e.GetPosition(this); pressed=true;dragged=false;pressedItem=Hit(p);downX=lastX=p.X;
+  interrupted=Motion.Moving;velocityDistance=0;
   lastMove=time.Elapsed.TotalSeconds;dragVelocity=0;Motion.Target=Motion.Position;Motion.Velocity=0;
   Wake();CaptureMouse();hold.Interval=TimeSpan.FromMilliseconds(C.HoldMilliseconds);hold.Start(); e.Handled=true;
  }
@@ -243,25 +264,39 @@ internal sealed class DockSurface : FrameworkElement {
    if(dragged) {
     double now=time.Elapsed.TotalSeconds,dt=now-lastMove;
     double previous=Motion.Position;Motion.DragBy((p.X-lastX)/Pitch);
-    if(dt>.001) dragVelocity=.55*dragVelocity+.45*((Motion.Position-previous)/dt);
-    lastX=p.X;lastMove=now;
+    velocityDistance+=Motion.Position-previous;
+    // A time-based low-pass filter behaves alike with a 125 Hz or 1000 Hz mouse.
+    if(dt>=.003){
+     double instantaneous=Math.Clamp(velocityDistance/dt,-36,36);
+     dragVelocity+=(instantaneous-dragVelocity)*(1-Math.Exp(-dt/.033));
+     velocityDistance=0;lastMove=now;
+    }
+    lastX=p.X;
    }
   }
-  InvalidateVisual();Wake();
+  Wake();
  }
  void Up(object s,MouseButtonEventArgs e) {
   if(!pressed)return;
   var item=pressedItem;bool wasDrag=dragged;pressed=false;hold.Stop();ReleaseMouseCapture();
-  if(wasDrag) {Motion.Release(time.Elapsed.TotalSeconds-lastMove>.1?0:dragVelocity);Wake();}
-  else {Motion.Release(0);Wake(); if(item!=null&&Hit(e.GetPosition(this))?.Id==item.Id){PlayLaunchFeedback(item);Owner.Launch(item);}}
+  if(wasDrag) {
+   double idle=Math.Max(0,time.Elapsed.TotalSeconds-lastMove-.022);
+   Motion.Release(idle>.10?0:dragVelocity*Math.Exp(-idle/.035));Wake();
+  }
+  else {if(interrupted)Motion.Release(0);Wake(); if(item!=null&&Hit(e.GetPosition(this))?.Id==item.Id){PlayLaunchFeedback(item);Owner.Launch(item);}}
   dragged=false;e.Handled=true;
  }
- internal void CancelDrag() {pressed=false;dragged=false;hold.Stop();ReleaseMouseCapture();Motion.Release(0);Wake();}
+ internal void CancelDrag() {
+  bool snap=dragged||Motion.Dragging||(pressed&&interrupted);
+  pressed=false;dragged=false;pressedItem=null;hold.Stop();ReleaseMouseCapture();
+  if(snap)Motion.Release(0);
+  Wake();
+ }
  protected override void OnRender(DrawingContext destination) {
   base.OnRender(destination);destination.DrawDrawing(scene);using var dc=scene.Open();hits.Clear();
   if(backgroundSuspended)return;
   // One alpha step enables wheel/drag in spaces between icons on a layered HWND.
-  dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(1,0,0,0)),null,new Rect(RenderSize));
+  dc.DrawRectangle(HitBrush,null,new Rect(RenderSize));
   if(items.Count==0)return;
   bool mirror=C.IconDisplayEffect=="reflection";
   double leftFade=C.InfiniteCarousel?C.FadeWidth:C.FadeWidth*FogIcon.Fade(Motion.Maximum-Motion.Position,.75),rightFade=C.InfiniteCarousel?C.FadeWidth:C.FadeWidth*FogIcon.Fade(Motion.Position-Motion.Minimum,.75);
@@ -270,13 +305,15 @@ internal sealed class DockSurface : FrameworkElement {
    dc.DrawDrawing(reflections);
   }
   int slots=(int)Math.Ceiling(ActualWidth/Pitch/2)+2,baseSlot=(int)Math.Floor(-Motion.VisualPosition);
-  foreach(int j in fogFrames.Keys.Where(j=>j<baseSlot-slots||j>baseSlot+slots).ToArray())fogFrames.Remove(j);
-  if(reflectionFrames.Count>0)foreach(int j in reflectionFrames.Keys.Where(j=>j<baseSlot-slots||j>baseSlot+slots).ToArray())reflectionFrames.Remove(j);
+  TrimSlots(fogFrames,baseSlot-slots,baseSlot+slots);
+  TrimSlots(reflectionFrames,baseSlot-slots,baseSlot+slots);
   for(int j=baseSlot-slots;j<=baseSlot+slots;j++) {
    if(!C.InfiniteCarousel&&(j<0||j>=items.Count))continue;
    var item=items[C.InfiniteCarousel?Carousel.Wrap(j,items.Count):j];
    double x=ActualWidth/2+(j+Motion.VisualPosition)*Pitch;
    double scale=1+(hoverResponses.TryGetValue(j,out var response)?response.Value:0);
+   double hitSize=C.IconSize*scale;
+   if(pressedItem?.Id==item.Id)scale*=1-pressFeedback.Value;
    double size=C.IconSize*scale, bottom=ActualHeight-12-Owner.IconReflectionSpace;
    if(!C.InfiniteCarousel&&j==0&&Math.Abs(Motion.Position-Motion.Maximum)<.001)x=Math.Max(x,size/2+2);
    if(!C.InfiniteCarousel&&j==items.Count-1&&Math.Abs(Motion.Position-Motion.Minimum)<.001)x=Math.Min(x,ActualWidth-size/2-2);
@@ -301,12 +338,8 @@ internal sealed class DockSurface : FrameworkElement {
     }
    }
    else {dc.DrawRoundedRectangle(Brushes.SlateGray,null,rect,12,12);var text=new FormattedText(item.Name.Length>0?item.Name[..1]:"?",System.Globalization.CultureInfo.CurrentCulture,FlowDirection.LeftToRight,new Typeface("Segoe UI"),size*.45,Brushes.White,VisualTreeHelper.GetDpi(this).PixelsPerDip);dc.DrawText(text,new Point(rect.X+(size-text.Width)/2,rect.Y+(size-text.Height)/2));}
-   rect.Union(restRect);hits.Add((rect,item));
+   rect.Union(restRect);if(hitSize>size)rect.Union(new Rect(x-hitSize/2,bottom-hitSize,hitSize,hitSize));hits.Add((rect,item));
   }
  }
  public void Dispose() {SetBackgroundSuspended(true);ReleaseBackgroundResources();items.Clear();}
 }
-
-
-
-

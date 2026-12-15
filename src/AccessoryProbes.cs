@@ -96,5 +96,3 @@ internal static class AccessoryProbes {
   };timer.Start();
  }
 }
-
-

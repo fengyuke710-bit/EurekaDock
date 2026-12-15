@@ -22,7 +22,7 @@ internal sealed class DesktopLifecycle:IDisposable {
  // Keep only the small frozen artwork DTO, never a closed window or worker.
  TrackInfo revealTrack=TrackInfo.Empty;
  bool revealTrackHidden;
- internal Func<bool> Covered=FullscreenGuard.IsBackgroundCovered;
+ internal Func<bool> Covered=GameScene.IsActive;
  internal bool Suspended {get;private set;}
  internal WeakReference? LastClosed {get;private set;}
  internal bool Revealing=>reveal?.Animating==true;
@@ -65,14 +65,15 @@ internal sealed class DesktopLifecycle:IDisposable {
  internal void SetHidden(bool value){hidden=value;Refresh();}
  internal void Refresh(){
   if(disposed)return;
-  bool covered=App.Store.Config.SuspendWhenCovered&&Covered();
+  bool game=Covered();
+  bool covered=App.Store.Config.SuspendWhenCovered&&game;
   bool shouldClose=covered||hidden||(!App.Store.Config.DockEnabled&&!App.Store.Config.MusicEnabled);
   if(shouldClose){
    if(app.Dock?.MenuOpen==true)return;
    Suspended=covered;
    if(app.Dock!=null){
     CloseDock();
-    App.Store.Log("Desktop lifecycle: windows closed; reason="+(covered?"fullscreen/maximized":hidden?"tray hidden":"disabled"));
+    App.Store.Log("Desktop lifecycle: windows closed; reason="+(covered?"game":hidden?"tray hidden":"disabled"));
    }
    // Also release startup pages when the app starts under an already-covered
    // desktop. Request once per suspension, never on every detector tick.
@@ -83,7 +84,7 @@ internal sealed class DesktopLifecycle:IDisposable {
   if(app.Dock!=null)return;
   reclaim.Stop();reclaimRequested=false;
   // Opacity zero prevents an unanimated first frame when recreating the HWNDs.
-  var dock=new DockWindow(animate);app.Dock=dock;
+  var dock=new DockWindow(animate,managed:true);app.Dock=dock;
   dock.Show();dock.UpdateLayout();
   if(carouselPosition.HasValue){
    var motion=dock.Surface.Motion;
@@ -109,7 +110,13 @@ internal sealed class DesktopLifecycle:IDisposable {
   if(ReferenceEquals(app.MainWindow,dock))app.MainWindow=null;
   dock.Close();
  }
- internal void Reload(){reveal?.Complete();reveal?.Dispose();reveal=null;Refresh();app.Dock?.Reload();}
+ internal void Reload(){
+  reveal?.Complete();reveal?.Dispose();reveal=null;
+  var previous=app.Dock;
+  Refresh();
+  // Newly created windows already applied the configuration in their constructor.
+  if(previous!=null&&ReferenceEquals(previous,app.Dock))previous.Reload();
+ }
  public void Dispose(){
   if(disposed)return;disposed=true;
   timer.Stop();reclaim.Stop();App.Store.Changed-=Reload;

@@ -53,6 +53,3 @@ internal static class QuickProbes {
   File.WriteAllText(Path.Combine(store.Root,"quick-results.json"),JsonSerializer.Serialize(results,new JsonSerializerOptions{WriteIndented=true}));
  }
 }
-
-
-

@@ -14,6 +14,12 @@ Author: **EurekaOrette**
 
 EurekaDock is open source under the [MIT License](LICENSE). Use, modification, and redistribution, including commercial use, are permitted with the copyright and license notices retained. Third-party components and the .NET runtime remain subject to their respective licenses.
 
+## 深色模式 / Dark mode
+
+在「设置 → 常规」开启深色模式。设置窗口和编辑对话框会立即切换，重新启动后保留选择。
+
+Turn on Dark mode in Settings → General. Settings and editor dialogs update immediately and remember your choice after restart.
+
 ## 软件图标效果 / App icon effects
 
 设置 → **软件图标**提供两项独立选项，均默认保留原有效果，并实时自动保存：
@@ -30,6 +36,16 @@ In **Settings → App Icons**, choose click feedback and resting appearance inde
 
 Effects apply to the Dock and Quick Panel while retaining icon size, hover zoom, and edge fading. The Quick Panel still closes after launching an item. Choose Default to disable either effect. Reflections are cached; animation processing stops when idle.
 
+## 操作与预览 / Controls and previews
+
+- 应用管理支持按名称或路径搜索。按 Ctrl+F 搜索，Esc 清空，选中行后按 F2 改名，Ctrl+↑ 或 Ctrl+↓ 移动。筛选时排序只移动匹配的行。应用管理和快捷栏都可以撤销最近一次移除。
+- 在“软件图标”页悬停或单击预览图标即可试用效果。预览不会启动应用。滑块在调整时预览，松手、切页或关闭窗口会保存。
+- 歌曲暂停时，黑胶唱片缓缓停转，封面与歌曲信息保留。音浪使用系统播放音频，系统静音或音量为零时会显示提示。
+
+Use Ctrl+F in Apps to search by name or path. Esc clears the search. Select a row and press F2 to rename it or Ctrl+Up/Down to reorder it. Only matching rows move while a filter is active. Undo removal restores the most recently removed item in Apps or Quick Panel.
+
+Hover or click the preview in App Icons without launching anything. Slider previews save on release, page change or closing Settings. Pausing a song keeps its artwork visible and brings the record to a gentle stop.
+
 ## 构建
 
 需要 Windows 11 x64、.NET 10 SDK、Visual Studio 2022 Build Tools 的“使用 C++ 的桌面开发”组件和 Windows SDK。在 PowerShell 中运行：
@@ -44,9 +60,10 @@ Effects apply to the Dock and Quick Panel while retaining icon size, hover zoom,
 
 安装 Microsoft .NET 10 Windows Desktop Runtime x64 后可直接运行 `bin\EurekaDock.exe`。首次运行会创建当前用户的默认配置。`bin\EurekaDock.Launcher.exe` 是便携发行包的启动器，只有将主程序置于同级 `app` 子目录，并在同级提供 .NET 运行时的 `host`、`shared` 目录时才可单独使用。
 
-基础探针可在独立数据目录中运行：
+默认构建不包含测试入口。开发时可启用测试，再指定独立的数据目录。
 
 ```powershell
+.\build.ps1 -IncludeProbes
 .\bin\EurekaDock.exe --probe --data="C:\Temp\EurekaDock-test"
 ```
 
@@ -67,13 +84,5 @@ Effects apply to the Dock and Quick Panel while retaining icon size, hover zoom,
 `checkpoint-before-static-reveal` 标签保留固定画面弹出改动之前的版本。
 个人配置、日志、编译结果、便携运行时和开发工具缓存不提交。
 
-后续修改完成并测试后，可运行：
-
-```powershell
-git add src README.md CHECKPOINT.md
-git commit -m "Describe the change"
-git push origin main
-git push origin --tags
-```
 
 远程仓库为 [GitHub 公开开源仓库](https://github.com/fengyuke710-bit/EurekaDock)；推送权限由 GitHub 账号权限管理，登录由 GitHub CLI 与当前用户凭据存储管理。

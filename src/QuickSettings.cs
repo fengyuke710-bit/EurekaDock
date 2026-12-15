@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -19,13 +19,15 @@ internal sealed partial class SettingsWindow {
   actions.Children.Add(Button(L.T("Windows 应用"),()=>{var all=new System.Collections.Generic.List<DockItem>();Native.EnumerateApps((name,path)=>all.Add(new DockItem{Name=name,Target=path}));var dialog=new Window{Title=L.T("添加到快捷栏"),Owner=this,Width=500,Height=560,WindowStartupLocation=WindowStartupLocation.CenterOwner};SettingsRendering.Stabilize(dialog);var list=new ListBox{ItemsSource=all.OrderBy(x=>x.Name).ToList()};list.MouseDoubleClick+=(s,e)=>{if(list.SelectedItem is DockItem item&&QuickHasRoom&&!C.QuickItems.Any(x=>x.Target==item.Target)){C.QuickItems.Add(item);Save();dialog.Close();Render();}};dialog.Content=list;dialog.ShowDialog();}));
   actions.Children.Add(Button(L.P("从应用管理添加","Add from Apps"),PickManagedApps));
   page.Children.Add(actions);
-  quickGrid=new QuickGrid(C.QuickItems,C.QuickColumns,C.QuickColumns*C.QuickRows);quickGrid.Changed+=()=>{Save();Render();};
+  quickGrid=new QuickGrid(C.QuickItems,C.QuickColumns,C.QuickColumns*C.QuickRows);quickGrid.Changed+=()=>{var item=quickGrid.Selected;Save();Render();quickGrid?.SelectItem(item);};
   var scroll=new ScrollViewer{Content=quickGrid,Height=Math.Max(220,Height-420),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalContentAlignment=HorizontalAlignment.Left,AllowDrop=true,Margin=new Thickness(0,8,0,8)};
   scroll.PreviewDragOver+=(s,e)=>{if(e.Data.GetDataPresent(DataFormats.FileDrop)){e.Effects=DragDropEffects.Copy;e.Handled=true;}};
   scroll.PreviewDrop+=(s,e)=>{if(e.Data.GetData(DataFormats.FileDrop) is string[] paths){int count=ImportQuick(paths);e.Handled=true;Render();Say(L.F("已添加 {0} 项；重复、无效或超出容量的项目已跳过。","Added {0} items. Duplicate, invalid, or excess items were skipped.",count));}};
   page.Children.Add(scroll);
   var edit=new WrapPanel();edit.Children.Add(Button(L.T("改名"),()=>{if(quickGrid?.Selected is DockItem item){RenameDialog(item);Render();}}));
   edit.Children.Add(Button(L.T("编辑 / 启动参数"),()=>{if(quickGrid?.Selected is DockItem item&&Edit(item)){Save();Render();}}));
-  edit.Children.Add(Button(L.T("从快捷栏删除"),()=>{if(quickGrid?.Selected is DockItem item){C.QuickItems.Remove(item);Save();Render();}}));var visibility=VisibilityButton(()=>quickGrid?.Selected,Render,out var updateVisibility);quickGrid.SelectionChanged+=updateVisibility;edit.Children.Add(visibility);page.Children.Add(edit);
+  edit.Children.Add(Button(L.T("从快捷栏删除"),()=>{if(quickGrid?.Selected is DockItem item){RemoveItem(item,true);}}));var visibility=VisibilityButton(()=>quickGrid?.Selected,()=>{var selected=quickGrid?.Selected;Render();quickGrid?.SelectItem(selected);},out var updateVisibility);
+  void SyncSelection(){foreach(var action in edit.Children.OfType<Button>())action.IsEnabled=quickGrid?.Selected!=null;updateVisibility();}
+  quickGrid.SelectionChanged+=SyncSelection;edit.Children.Add(visibility);page.Children.Add(edit);SyncSelection();
  }
 }

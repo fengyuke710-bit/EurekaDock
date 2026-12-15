@@ -4,7 +4,9 @@ using System.Windows;
 using System.Windows.Media;
 namespace EurekaDock;
 internal sealed class MusicBars:FrameworkElement{
- readonly double[] target=new double[36],level=new double[36];readonly Stopwatch time=Stopwatch.StartNew();bool rendering;double last,angle,phase;
+ readonly double[] target=new double[36],level=new double[36];readonly Stopwatch time=Stopwatch.StartNew();bool rendering;double last,angle,phase,rotationRate;
+ double lastPaintedAngle;
+ LinearGradientBrush? solidFill;
  TrackInfo track=TrackInfo.Empty,displayTrack=TrackInfo.Empty;bool suppressTrackInfo=true;double reveal,revealVelocity;
  readonly LinearGradientBrush?[] fills=new LinearGradientBrush?[36];
  readonly DrawingGroup scene=new(),albumLayer=new(),textLayer=new();
@@ -39,7 +41,10 @@ internal sealed class MusicBars:FrameworkElement{
  internal void SuppressTrackInfo(bool value){if(suppressTrackInfo==value)return;suppressTrackInfo=value;if(value&&Math.Abs(revealVelocity)<.02&&reveal>.99)revealVelocity=3.6;Wake();}
  internal void Feed(float[] incoming){bool changed=false;for(int i=0;i<36;i++){double start=i*48.0/36,end=(i+1)*48.0/36,power=0;for(int k=(int)start;k<Math.Ceiling(end);k++){double weight=Math.Max(0,Math.Min(end,k+1)-Math.Max(start,k));power+=incoming[k]*incoming[k]*weight;}double magnitude=Math.Max(0,Math.Sqrt(power/(end-start))-.00035);double position=i/35.0,balance=Math.Clamp(position/.65,0,1),frequencyGain=1+.55*position*position*(3-2*position)+.12*balance*balance*(3-2*balance);double next=VolumeResponse(magnitude*frequencyGain,App.Store.Config.MusicSensitivity);changed|=Math.Abs(next-target[i])>.0001;target[i]=next;}if(changed)Wake();}
  internal static double VolumeResponse(double magnitude,double sensitivity){double x=Math.Clamp(magnitude*sensitivity*4,0,1);return 2.05*(.19*x+.81*x*x);}
- internal void Refresh(){sceneValid=false;InvalidateVisual();if((track.Available&&!suppressTrackInfo)||Math.Abs(reveal-(suppressTrackInfo?0:1))>.0001)Wake();}
+ internal void Refresh(){
+  sceneValid=false;InvalidateVisual();
+  if(track.Playing&&!suppressTrackInfo||Math.Abs(reveal-(suppressTrackInfo?0:1))>.0001||rotationRate>0)Wake();
+ }
  void Wake(){if(rendering)return;rendering=true;last=time.Elapsed.TotalSeconds;CompositionTarget.Rendering+=Frame;}
  void Frame(object? sender,EventArgs e){
   double now=time.Elapsed.TotalSeconds,dt=Math.Clamp(now-last,0,.05);last=now;bool moving=false;
@@ -50,12 +55,34 @@ internal sealed class MusicBars:FrameworkElement{
   for(int i=0;i<steps;i++){revealVelocity+=(200*(goal-reveal)-15*revealVelocity)*step;reveal+=revealVelocity*step;}
   if(Math.Abs(reveal-goal)<.0002&&Math.Abs(revealVelocity)<.002){reveal=goal;revealVelocity=0;}
   moving|=reveal!=goal||revealVelocity!=0;
-  for(int i=0;i<36;i++){level[i]+=(target[i]-level[i])*(1-Math.Exp(-(target[i]>level[i]?90:26)*dt));if(Math.Abs(level[i]-target[i])<.0001)level[i]=target[i];moving|=level[i]!=target[i];}
-  if(displayTrack.Available&&reveal>.001)angle=(angle+dt*9)%360;phase+=dt*1.5;
-  if(sceneValid)UpdateScene();else InvalidateVisual();
-  if(!moving&&(!track.Available||reveal==0)){CompositionTarget.Rendering-=Frame;rendering=false;}
+  double attack=1-Math.Exp(-90*dt),release=1-Math.Exp(-26*dt);
+  bool barsChanged=false;
+  for(int i=0;i<36;i++){
+   if(level[i]==target[i])continue;
+   barsChanged=true;
+   level[i]+=(target[i]-level[i])*(target[i]>level[i]?attack:release);
+   if(Math.Abs(level[i]-target[i])<.0001)level[i]=target[i];
+   moving|=level[i]!=target[i];
+  }
+  // Ease the vinyl to rest on pause, keeping the last cover and labels in place.
+  double rate=track.Playing&&!suppressTrackInfo?9:0;
+  rotationRate+=(rate-rotationRate)*(1-Math.Exp(-9*dt));
+  if(Math.Abs(rotationRate-rate)<.015)rotationRate=rate;
+  if(displayTrack.Available&&reveal>.001)angle=(angle+dt*rotationRate)%360;
+  bool gradient=App.Store.Config.BarColorMode=="custom";
+  if(gradient)phase=(phase+dt*1.5)%10;
+  if(!sceneValid)InvalidateVisual();
+  else if(moving||barsChanged||gradient||albumScale.ScaleX!=Math.Max(0,reveal))UpdateScene();
+  else if(Math.Abs(angle-lastPaintedAngle)*CoverSize*Math.PI/360>=.09||rotationRate==0){
+   // Small discs can move less than 1/40 px per refresh. Only submit visible
+   // rotation progress when nothing else on the surface has changed.
+   recordRotation.Angle=lastPaintedAngle=angle;
+  }
+  if(!moving&&rotationRate==0&&(!track.Playing||reveal==0)){
+   CompositionTarget.Rendering-=Frame;rendering=false;
+  }
  }
- internal void Stop(){CompositionTarget.Rendering-=Frame;rendering=false;Array.Clear(target);Array.Clear(level);track=displayTrack=TrackInfo.Empty;suppressTrackInfo=true;reveal=revealVelocity=0;scene.Children.Clear();albumLayer.Children.Clear();textLayer.Children.Clear();Array.Clear(barShapes);Array.Clear(barDrawings);Array.Clear(fills);cachedArtwork=null;artworkBrush=null;titleLayout=artistLayout=null;sceneValid=false;InvalidateVisual();}
+ internal void Stop(){CompositionTarget.Rendering-=Frame;rendering=false;Array.Clear(target);Array.Clear(level);track=displayTrack=TrackInfo.Empty;suppressTrackInfo=true;reveal=revealVelocity=rotationRate=0;solidFill=null;scene.Children.Clear();albumLayer.Children.Clear();textLayer.Children.Clear();Array.Clear(barShapes);Array.Clear(barDrawings);Array.Clear(fills);cachedArtwork=null;artworkBrush=null;titleLayout=artistLayout=null;sceneValid=false;InvalidateVisual();}
  internal void Suspend(){CompositionTarget.Rendering-=Frame;rendering=false;}
  void Artwork(DrawingContext dc,Rect rect){
   if(!ReferenceEquals(cachedArtwork,displayTrack.Artwork)){cachedArtwork=displayTrack.Artwork;artworkBrush=cachedArtwork==null?null:Frozen(new ImageBrush(cachedArtwork){Stretch=Stretch.UniformToFill});}
@@ -108,12 +135,21 @@ internal sealed class MusicBars:FrameworkElement{
   using(var dc=textLayer.Open())TrackText(dc,labelStart,top,Math.Max(24,ActualWidth-2*HorizontalPadding-labelStart-2),titleSize,artistSize,TrackTextColor);
   scene.Children.Add(textLayer);
   palette=App.Store.Config.BarColorMode=="custom"?App.Store.Config.BarGradient.ConvertAll(WaveColors.Parse).ToArray():null;
+  if(palette==null){
+   var (topColor,bottomColor)=Tints(WaveColors.Parse(App.Store.Config.BarColor));
+   solidFill=Frozen(new LinearGradientBrush(topColor,bottomColor,90));
+  }else solidFill=null;
   sceneWidth=ActualWidth;sceneHeight=ActualHeight;sceneValid=true;UpdateScene();
+ }
+ static (Color Top,Color Bottom) Tints(Color tint){
+  static byte Blend(byte a,byte b,double amount)=>(byte)Math.Round(a+(b-a)*amount);
+  return (Color.FromArgb(235,Blend(tint.R,246,.38),Blend(tint.G,248,.38),Blend(tint.B,251,.38)),
+   Color.FromArgb(185,Blend(tint.R,111,.28),Blend(tint.G,126,.28),Blend(tint.B,146,.28)));
  }
  void UpdateScene(){
   double size=Math.Max(0,reveal),visible=Math.Clamp((size-.025)/.45,0,1);
   albumScale.ScaleX=albumScale.ScaleY=textScale.ScaleX=textScale.ScaleY=size;
-  albumLayer.Opacity=textLayer.Opacity=visible;recordRotation.Angle=angle;
+  albumLayer.Opacity=textLayer.Opacity=visible;recordRotation.Angle=lastPaintedAngle=angle;
   double start=(CoverSize*1.5+14*Scale)*reveal,width=Math.Max(24,ActualWidth-2*HorizontalPadding-start-2),pitch=width/36,barWidth=Math.Max(1,pitch*.63);
   var config=App.Store.Config;
   for(int i=0;i<36;i++){
@@ -121,15 +157,19 @@ internal sealed class MusicBars:FrameworkElement{
    var rect=new Rect(start+i*pitch+(pitch-barWidth)/2,Baseline-height,barWidth,height);
    if(shape.Rect!=rect)shape.Rect=rect;
    double radius=Math.Min(1.6,barWidth/3);if(shape.RadiusX!=radius)shape.RadiusX=radius;if(shape.RadiusY!=1.2)shape.RadiusY=1.2;
-   var tint=WaveColors.Sample(config,i/18.0-phase*.10,palette,true);
-   byte Blend(byte a,byte b,double fraction)=>(byte)Math.Round(a+(b-a)*fraction);
-   var top=Color.FromArgb(235,Blend(tint.R,246,.38),Blend(tint.G,248,.38),Blend(tint.B,251,.38));
-   var bottom=Color.FromArgb(185,Blend(tint.R,111,.28),Blend(tint.G,126,.28),Blend(tint.B,146,.28));
-   var fill=fills[i];if(fill==null||fill.GradientStops[0].Color!=top||fill.GradientStops[1].Color!=bottom){
-    fills[i]=fill=Frozen(new LinearGradientBrush(top,bottom,90));barDrawings[i]!.Brush=fill;
-   }else if(barDrawings[i]!.Brush!=fill)barDrawings[i]!.Brush=fill;
+   var drawing=barDrawings[i]!;
+   if(solidFill!=null){
+    if(drawing.Brush!=solidFill)drawing.Brush=solidFill;
+    continue;
+   }
+   var (top,bottom)=Tints(WaveColors.Sample(config,i/18.0-phase*.10,palette,true));
+   var fill=fills[i]??=new LinearGradientBrush(top,bottom,90);
+   if(fill.GradientStops[0].Color!=top)fill.GradientStops[0].Color=top;
+   if(fill.GradientStops[1].Color!=bottom)fill.GradientStops[1].Color=bottom;
+   if(drawing.Brush!=fill)drawing.Brush=fill;
   }
-  var color=TrackTextColor;if(titleBrush.Color!=color)titleBrush.Color=color;
+  if(solidFill!=null)return;
+  var color=WaveColors.Sample(config,-phase*.10,palette,true);if(titleBrush.Color!=color)titleBrush.Color=color;
   var artistColor=Color.FromArgb(214,color.R,color.G,color.B);if(artistBrush.Color!=artistColor)artistBrush.Color=artistColor;
  }
 }

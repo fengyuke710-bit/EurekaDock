@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -51,18 +51,13 @@ internal static class MusicProbes {
   // Quiet generated tone checks the actual render loopback end to end. No captured audio is saved.
   string tone=Path.Combine(store.Root,"generated-test-tone.wav");const int rate=48000,frames=48000;
   using(var writer=new BinaryWriter(File.Create(tone))){writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));writer.Write(36+frames*2);writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));writer.Write(16);writer.Write((short)1);writer.Write((short)1);writer.Write(rate);writer.Write(rate*2);writer.Write((short)2);writer.Write((short)16);writer.Write(System.Text.Encoding.ASCII.GetBytes("data"));writer.Write(frames*2);for(int i=0;i<frames;i++){double envelope=Math.Min(1,Math.Min(i/2400.0,(frames-i)/2400.0));writer.Write((short)(Math.Sin(i*2*Math.PI*440/rate)*1000*envelope));}}
-  float peak=0;using(var audio=new MusicAudio(bands=>{float v=bands.Max();if(v>peak)peak=v;})){Pump(300);Check(MusicAudio.Status.StartsWith("已连接"),"WASAPI default render loopback connects");using var player=new SoundPlayer(tone);player.Play();Pump(1300);player.Stop();}
-  Check(peak>.00001,"generated tone detected through real system output loopback");results.Add("INFO observed peak="+peak);
+  bool muted;float peak=0;using(var audio=new MusicAudio(bands=>{float v=bands.Max();if(v>peak)peak=v;})){Pump(300);Check(MusicAudio.Status.StartsWith("已连接"),"WASAPI default render loopback connects");muted=MusicAudio.Status==MusicAudio.MutedStatus;using var player=new SoundPlayer(tone);player.Play();Pump(1300);player.Stop();}
+  if(muted){
+   Check(peak==0,"muted playback remains silent");
+   results.Add("SKIP nonzero live loopback check: device is muted or at zero volume");
+  }else Check(peak>.00001,"generated tone detected through real system output loopback");results.Add("INFO observed peak="+peak);
   var restored=new Store(store.Root);restored.Load();Check(restored.Config.MusicLength==.6&&restored.Config.MusicOffset==70&&!restored.Config.MusicEnabled,"music settings persist without changing item lists");
   Pump(100);settings.SelectPage(0);settings.SelectPage(5);Screenshot(settings,Path.Combine(store.Root,"music-settings.png"));settings.Close();app.Dock.Close();
   File.WriteAllText(Path.Combine(store.Root,"music-results.json"),JsonSerializer.Serialize(results,new JsonSerializerOptions{WriteIndented=true}));
  }
 }
-
-
-
-
-
-
-
-

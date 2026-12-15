@@ -1,4 +1,6 @@
 using System;
+using System.Buffers;
+using System.Numerics;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -28,19 +30,44 @@ internal sealed class FogIcon {
  }
  internal static byte[] Blur(byte[] src,int width,int height,double sigma) {
   if(sigma<.1)return src;
-  int radius=(int)Math.Ceiling(3*sigma);var weights=new double[radius*2+1];double sum=0;
-  for(int k=-radius;k<=radius;k++){weights[k+radius]=Math.Exp(-k*k/(2*sigma*sigma));sum+=weights[k+radius];}
-  for(int k=0;k<weights.Length;k++)weights[k]/=sum;
-  var temp=new float[src.Length];var dst=new byte[src.Length];
-  for(int y=0;y<height;y++)for(int x=0;x<width;x++)for(int c=0;c<4;c++) {
-   double v=0;for(int k=-radius;k<=radius;k++)if(x+k>=0&&x+k<width)v+=src[(y*width+x+k)*4+c]*weights[k+radius];
-   temp[(y*width+x)*4+c]=(float)v;
+  // Process premultiplied BGRA together. Rented scratch buffers
+  // replace four separate channel loops and repeated large heap allocations.
+  int radius=(int)Math.Ceiling(3*sigma);
+  Span<float> weights=stackalloc float[2*radius+1];
+  double sum=0;
+  for(int k=-radius;k<=radius;k++){double w=Math.Exp(-k*k/(2*sigma*sigma));weights[k+radius]=(float)w;sum+=w;}
+  for(int k=0;k<weights.Length;k++)weights[k]/=(float)sum;
+  int length=width*height;
+  var input=ArrayPool<Vector4>.Shared.Rent(length);
+  var temp=ArrayPool<Vector4>.Shared.Rent(length);
+  try{
+   for(int i=0;i<length;i++){
+    int p=i*4;
+    input[i]=new Vector4(src[p],src[p+1],src[p+2],src[p+3]);
+   }
+   for(int y=0;y<height;y++)for(int x=0;x<width;x++){
+    int at=y*width+x,end=Math.Min(radius,width-1-x);
+    Vector4 value=Vector4.Zero;
+    for(int k=Math.Max(-radius,-x);k<=end;k++)value+=input[at+k]*weights[k+radius];
+    temp[at]=value;
+   }
+   var dst=new byte[src.Length];
+   for(int y=0;y<height;y++){
+    int start=Math.Max(-radius,-y),end=Math.Min(radius,height-1-y);
+    for(int x=0;x<width;x++){
+     int at=y*width+x;
+     Vector4 value=Vector4.Zero;
+     for(int k=start;k<=end;k++)value+=temp[at+k*width]*weights[k+radius];
+     int p=at*4;
+     dst[p]=(byte)(value.X+.5f);dst[p+1]=(byte)(value.Y+.5f);
+     dst[p+2]=(byte)(value.Z+.5f);dst[p+3]=(byte)(value.W+.5f);
+    }
+   }
+   return dst;
+  }finally{
+   ArrayPool<Vector4>.Shared.Return(input);
+   ArrayPool<Vector4>.Shared.Return(temp);
   }
-  for(int y=0;y<height;y++)for(int x=0;x<width;x++)for(int c=0;c<4;c++) {
-   double v=0;for(int k=-radius;k<=radius;k++)if(y+k>=0&&y+k<height)v+=temp[((y+k)*width+x)*4+c]*weights[k+radius];
-   dst[(y*width+x)*4+c]=(byte)Math.Clamp(Math.Round(v),0,255);
-  }
-  return dst;
  }
  internal Rect Padded(Rect icon) {
   double sx=icon.Width/(Width-2*Padding),sy=icon.Height/(Height-2*Padding);
@@ -70,12 +97,19 @@ internal sealed class FogFrame {
  readonly FogIcon icon;
  readonly byte[] pixels;
  readonly WriteableBitmap bitmap;
+ Rect lastRect=Rect.Empty;
+ double lastViewport,lastLeft,lastRight;
  internal FogFrame(FogIcon icon) {this.icon=icon;pixels=new byte[icon.Width*icon.Height*4];bitmap=new WriteableBitmap(icon.Width,icon.Height,96,96,PixelFormats.Pbgra32,null);}
  internal bool Matches(FogIcon candidate)=>ReferenceEquals(icon,candidate);
  internal void Draw(DrawingContext dc,Rect rect,double viewport,double fade,double? rightFade=null) {
-  icon.Compose(pixels,rect,viewport,fade,rightFade);
-  bitmap.WritePixels(new Int32Rect(0,0,icon.Width,icon.Height),pixels,icon.Width*4,0);
+  // The edge pixels depend only on horizontal geometry. Hover/bounce elsewhere
+  // and vertical motion leave the cached alpha and blur exactly intact.
+  double right=rightFade??fade;
+  if(rect.X!=lastRect.X||rect.Width!=lastRect.Width||viewport!=lastViewport||fade!=lastLeft||right!=lastRight){
+   icon.Compose(pixels,rect,viewport,fade,right);
+   bitmap.WritePixels(new Int32Rect(0,0,icon.Width,icon.Height),pixels,icon.Width*4,0);
+   lastRect=rect;lastViewport=viewport;lastLeft=fade;lastRight=right;
+  }
   dc.DrawImage(bitmap,rect);
  }
 }
-

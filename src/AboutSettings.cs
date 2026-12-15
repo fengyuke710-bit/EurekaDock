@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 namespace EurekaDock;
@@ -7,15 +7,15 @@ internal sealed partial class SettingsWindow {
   Heading("EurekaDock",L.P("版本 1.5.0 · Windows 11 桌面启动栏","Version 1.5.0 · A desktop launcher for Windows 11"));
   void Section(string zhTitle,string enTitle,string zh,string en){
    page.Children.Add(new TextBlock{Text=L.P(zhTitle,enTitle),FontSize=18,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,8)});
-   page.Children.Add(new TextBlock{Text=L.P(zh,en),TextWrapping=TextWrapping.Wrap,LineHeight=23,Foreground=Brushes.DimGray,Margin=new Thickness(0,0,0,12)});
+   page.Children.Add(new TextBlock{Text=L.P(zh,en),TextWrapping=TextWrapping.Wrap,LineHeight=23,Foreground=(Brush)FindResource("Secondary"),Margin=new Thickness(0,0,0,12)});
   }
   Section("产品说明","About EurekaDock",
    "EurekaDock 将常用应用、文件和文件夹集中在透明的桌面启动栏中，提供平滑滚动、独立快捷栏和音乐律动。它显示在桌面层级，不替代 Windows 任务栏。\n\n所有配置保存在本机。应用完全离线运行，不含遥测、上传或自动更新。初版主要针对单显示器优化。",
    "EurekaDock brings your favorite apps, files, and folders together in a transparent desktop launcher, with smooth scrolling, a separate Quick Panel, and a music visualizer. It stays at desktop level and does not replace the Windows taskbar.\n\nYour configuration stays on this PC. The app works entirely offline, with no telemetry, uploads, or automatic updates. This first release is optimized for a single monitor.");
   Section("作者署名","Author","EurekaOrette","EurekaOrette");
   Section("1. 添加和管理项目","1. Add and manage items",
-   "在“应用管理”中，将桌面快捷方式、应用、文件或文件夹拖入页面，也可使用添加按钮。拖动每行右侧的三横杠调整顺序。选中项目后可重命名、编辑路径或启动参数、更换图标。\n重命名只改变 Dock 内的名称；移除项目不会删除原文件。显示“找不到目标”时，请编辑路径，项目不会自动被删除。",
-   "In Apps, drag desktop shortcuts, apps, files, or folders onto the page, or use the add buttons. Drag the handle on the right of a row to reorder it. Select an item to rename it, edit its path or launch arguments, or change its icon.\nRenaming affects only the Dock. Removing an item never deletes the original file. If an item says “Target not found,” update its path; it is not removed automatically.");
+   "在“应用管理”中，将桌面快捷方式、应用、文件或文件夹拖入页面，也可使用添加按钮。拖动每行右侧的三横杠调整顺序。选中项目后可重命名、编辑路径或启动参数、更换图标。\n按 Ctrl+F 搜索名称或路径，Esc 清空。选中一行后按 F2 改名，按 Ctrl+↑ 或 Ctrl+↓ 调整位置。筛选排序只移动匹配项。移除后点击“撤销移除”即可恢复。\n重命名只改变 Dock 内的名称；移除项目不会删除原文件。显示“找不到目标”时，请编辑路径，项目不会自动被删除。",
+   "In Apps, drag desktop shortcuts, apps, files, or folders onto the page, or use the add buttons. Drag the handle on the right of a row to reorder it. Select an item to rename it, edit its path or launch arguments, or change its icon.\nPress Ctrl+F to search by name or path, Esc to clear, F2 to rename, or Ctrl+Up/Down to move a selected row. Filtered reordering moves matching rows only. Click Undo removal to restore an item.\nRenaming affects only the Dock. Removing an item never deletes the original file. If an item says “Target not found,” update its path; it is not removed automatically.");
   Section("暂时隐藏项目","Temporarily hide items",
    "在应用管理或快捷栏设置中选中项目，点击“隐藏所选项目”。隐藏后仅从对应的 Dock 或快捷栏中消失，在设置中仍可编辑、排序或恢复显示。隐藏状态会自动保存。\n快捷栏可通过“从应用管理添加”批量复制已有项目，两处独立管理。隐藏项目不占可见容量；恢复显示后若超出容量，可增加行列数。",
    "Select an item in Apps or Quick Panel settings and click Hide selected item. It disappears only from that launcher and remains editable, sortable, and available to show again in Settings. Visibility is saved automatically.\nUse Add from Apps to copy existing items into the Quick Panel. The two lists remain independent. Hidden items do not use visible capacity; add rows or columns if showing them again exceeds capacity.");
@@ -35,8 +35,8 @@ internal sealed partial class SettingsWindow {
    "在“音乐律动”中启用音浪并选择“线性音浪”，再播放音乐。可调整长度、位置、起伏高度和响应强度，音浪采用左右对称的单峰造型。两种音浪分别保存配色：可选默认渐变、单色或自定义多色渐变，使用色盘、十六进制色号或常用色，并在 10 个位置保存颜色。\n音浪跟随 Windows 默认播放设备和系统音量，不使用麦克风。没有反应时，请检查播放设备、音量和声音响应强度；部分受保护音频无法用于律动。",
    "Enable Music Visualizer and choose Linear Wave, then play music. Adjust its length, position, wave height, and sensitivity, with a symmetric central crest. The two visualizers save colors separately: choose the default gradient, a single color, or a custom gradient using the wheel, a hex code, or a preset, and save colors in 10 slots.\nThe wave follows the default Windows playback device and system volume without using the microphone. If it does not respond, check the playback device, volume, and sensitivity. Some protected audio cannot drive the visualizer.");
   Section("条形音浪与歌曲信息","Bar Wave and track information",
-   "在“音乐律动”中选择“条形音浪”。默认由音浪铺满整条区域，独立频段只向上跳动，静音时是一排小方块。播放器开始播放歌曲后，展开专辑封面、缓慢旋转的黑胶、歌名和作者；暂停时保留，关闭播放器后收回，音浪平滑填满空位。歌曲文字跟随柱条配色，默认使用白色；可选单色或自定义渐变，保留明暗层次。使用全屏应用时，音浪采集与黑胶旋转暂停，离开全屏后恢复。\n歌曲信息由播放器通过 Windows 提供，不会联网查找歌曲。",
-   "Choose Bar Wave in Music Visualizer. By default, bars fill the full area, rising with sound and resting as small blocks in silence. Album art, a slowly rotating record, title, and artist appear when a player starts a song. They remain while paused and retract when the player closes, with the bars smoothly filling the space. Track text follows the bar color, which defaults to white; choose a solid color or custom gradient while keeping the shaded texture. Audio capture and record rotation pause in fullscreen apps and resume afterward.\nTrack details are supplied by your player through Windows; EurekaDock does not look up songs online.");
+   "在“音乐律动”中选择“条形音浪”。默认由音浪铺满整条区域，独立频段只向上跳动，静音时是一排小方块。播放器开始播放歌曲后，展开专辑封面、缓慢旋转的黑胶、歌名和作者；暂停时保留封面和文字，唱片缓缓停转，关闭播放器后收回，音浪平滑填满空位。歌曲文字跟随柱条配色，默认使用白色；可选单色或自定义渐变，保留明暗层次。开启游戏暂停时，检测到前台游戏会暂停音浪采集与黑胶旋转，离开游戏后恢复。\n歌曲信息由播放器通过 Windows 提供，不会联网查找歌曲。",
+   "Choose Bar Wave in Music Visualizer. By default, bars fill the full area, rising with sound and resting as small blocks in silence. Album art, a slowly rotating record, title, and artist appear when a player starts a song. Pausing keeps artwork and text visible while the record slows to a stop. They retract when the player closes, with the bars smoothly filling the space. Track text follows the bar color, which defaults to white; choose a solid color or custom gradient while keeping the shaded texture. When game suspension is enabled, audio capture and record rotation pause in detected games and resume afterward.\nTrack details are supplied by your player through Windows; EurekaDock does not look up songs online.");
   Section("6. 启动、退出与问题处理","6. Startup, exit, and troubleshooting",
    "在“常规”中设置登录后自动启动和界面语言。所有修改自动保存，无需点击保存按钮。\n关闭设置窗口不会退出程序。右键单击任务栏通知区域中的 EurekaDock 图标，可暂时隐藏 Dock、重启或完全退出。\n显示异常时可在“维护”中刷新 Dock；配置有问题时可检查文件或从有效备份恢复。Windows 原生菜单和文件选择窗口的语言由 Windows 决定。",
    "Set automatic startup and interface language in General. All changes are saved automatically; there is no Save button.\nClosing Settings does not exit the app. Right-click the EurekaDock icon in the Windows notification area to temporarily hide the Dock, restart, or exit completely.\nFor display issues, refresh the Dock in Maintenance. For configuration issues, check the files or restore a valid backup. Windows controls the language of native context menus and file dialogs.");

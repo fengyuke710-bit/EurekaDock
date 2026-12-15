@@ -236,15 +236,16 @@ API int ShellMenu(HWND owner,const wchar_t* target,int x,int y,BOOL queryOnly) {
 #include <cmath>
 #include <complex>
 #include <array>
+#include <algorithm>
 struct MusicCapture {
  ComPtr<IMMDeviceEnumerator> enumerator;ComPtr<IMMDevice> device;
  ComPtr<IAudioEndpointVolume> volume;
  ComPtr<IAudioSessionManager2> sessions;
  ComPtr<IAudioClient> client;ComPtr<IAudioCaptureClient> capture;
- WAVEFORMATEX* format=nullptr;PWSTR id=nullptr;bool initialized=false;int checks=0;
+ WAVEFORMATEX* format=nullptr;PWSTR id=nullptr;bool initialized=false;ULONGLONG nextDeviceCheck=0;
  double low=0,mid=0;
- std::array<double,2048> samples{},samplesRight{};unsigned cursor=0;ULONGLONG lastSample=0;
- ~MusicCapture(){if(client)client->Stop();capture.Reset();client.Reset();volume.Reset();device.Reset();enumerator.Reset();CoTaskMemFree(format);CoTaskMemFree(id);if(initialized)CoUninitialize();}
+ std::array<double,2048> samples{},samplesRight{};unsigned cursor=0,quietFrames=2048;ULONGLONG lastSample=0;
+ ~MusicCapture(){if(client)client->Stop();capture.Reset();client.Reset();sessions.Reset();volume.Reset();device.Reset();enumerator.Reset();CoTaskMemFree(format);CoTaskMemFree(id);if(initialized)CoUninitialize();}
 };
 API int MusicOpen(void** output){
  *output=nullptr;auto state=new MusicCapture();HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
@@ -254,7 +255,7 @@ API int MusicOpen(void** output){
  if(SUCCEEDED(hr))hr=state->device->GetId(&state->id);
  if(SUCCEEDED(hr))hr=state->device->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(state->client.GetAddressOf()));
  if(SUCCEEDED(hr))state->device->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(state->volume.GetAddressOf()));
- if(SUCCEEDED(hr))state->device->Activate(__uuidof(IAudioSessionManager2),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(state->sessions.GetAddressOf()));
+
  if(SUCCEEDED(hr))hr=state->client->GetMixFormat(&state->format);
  if(SUCCEEDED(hr)){
   auto f=state->format;bool floating=f->wFormatTag==WAVE_FORMAT_IEEE_FLOAT;
@@ -268,11 +269,22 @@ API int MusicOpen(void** output){
  if(FAILED(hr)){delete state;return hr;}*output=state;return S_OK;
 }
 API void MusicClose(void* handle){delete static_cast<MusicCapture*>(handle);}
+API int MusicOutputMuted(void* handle){
+ auto s=static_cast<MusicCapture*>(handle);
+ if(!s||!s->volume)return -1;
+ BOOL muted=FALSE;float gain=1;
+ if(FAILED(s->volume->GetMute(&muted))||FAILED(s->volume->GetMasterVolumeLevelScalar(&gain)))return -1;
+ return muted||gain==0?1:0;
+}
 // Peak levels are read per application session, so Windows' dedicated system
 // sounds session cannot displace a paused song's cover and title.
 API int MusicHasOtherAudio(void* handle){
  auto s=static_cast<MusicCapture*>(handle);
- if(!s||!s->sessions)return E_NOINTERFACE;
+ if(!s)return E_POINTER;
+ if(!s->sessions){
+  HRESULT hr=s->device->Activate(__uuidof(IAudioSessionManager2),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(s->sessions.GetAddressOf()));
+  if(FAILED(hr))return hr;
+ }
  if(s->volume){BOOL muted=FALSE;float volume=1;
   if(SUCCEEDED(s->volume->GetMute(&muted))&&muted)return 0;
   if(SUCCEEDED(s->volume->GetMasterVolumeLevelScalar(&volume))&&volume<.001f)return 0;
@@ -303,53 +315,98 @@ API int MusicHasOtherAudio(void* handle){
  return 0;
 }
 API int MusicRead(void* handle,float* bands){
- auto s=static_cast<MusicCapture*>(handle);bands[0]=bands[1]=bands[2]=0;
- if(++s->checks%40==0){ComPtr<IMMDevice> current;PWSTR id=nullptr;HRESULT hr=s->enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,&current);if(FAILED(hr))return hr;hr=current->GetId(&id);bool changed=FAILED(hr)||!id||wcscmp(id,s->id)!=0;CoTaskMemFree(id);if(changed)return AUDCLNT_E_DEVICE_INVALIDATED;}
+ auto s=static_cast<MusicCapture*>(handle);
+ if(bands)bands[0]=bands[1]=bands[2]=0;
+ const auto now=GetTickCount64();
+ if(now>=s->nextDeviceCheck){s->nextDeviceCheck=now+700;ComPtr<IMMDevice> current;PWSTR id=nullptr;HRESULT hr=s->enumerator->GetDefaultAudioEndpoint(eRender,eMultimedia,&current);if(FAILED(hr))return hr;hr=current->GetId(&id);bool changed=FAILED(hr)||!id||wcscmp(id,s->id)!=0;CoTaskMemFree(id);if(changed)return AUDCLNT_E_DEVICE_INVALIDATED;}
  auto f=s->format;bool floating=f->wFormatTag==WAVE_FORMAT_IEEE_FLOAT;
  if(f->wFormatTag==WAVE_FORMAT_EXTENSIBLE)floating=IsEqualGUID(reinterpret_cast<WAVEFORMATEXTENSIBLE*>(f)->SubFormat,KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
  double energy[3]{},a=1-std::exp(-2*3.141592653589793*180/f->nSamplesPerSec),b=1-std::exp(-2*3.141592653589793*2200/f->nSamplesPerSec);UINT total=0,packet=0;
  HRESULT hr=s->capture->GetNextPacketSize(&packet);
  while(SUCCEEDED(hr)&&packet){BYTE* data=nullptr;UINT frames=0;DWORD flags=0;hr=s->capture->GetBuffer(&data,&frames,&flags,nullptr,nullptr);if(FAILED(hr))break;
+  s->lastSample=now;
   for(UINT i=0;i<frames;i++){
    double sample=0,leftSample=0,rightSample=0;if(!(flags&AUDCLNT_BUFFERFLAGS_SILENT)){
     // Select the strongest channel to avoid cancellation of anti-phase stereo.
-    for(UINT ch=0;ch<f->nChannels;ch++){BYTE* p=data+i*f->nBlockAlign+ch*(f->wBitsPerSample/8);double v=0;
+    const UINT channels=bands?f->nChannels:std::min<UINT>(f->nChannels,2);
+    for(UINT ch=0;ch<channels;ch++){BYTE* p=data+i*f->nBlockAlign+ch*(f->wBitsPerSample/8);double v=0;
      if(floating){float v32;memcpy(&v32,p,4);v=std::isfinite(v32)?v32:0;}
      else if(f->wBitsPerSample==16){short v16;memcpy(&v16,p,2);v=v16/32768.0;}
      else if(f->wBitsPerSample==24){int v24=(p[0]|p[1]<<8|p[2]<<16);if(v24&0x800000)v24|=~0xffffff;v=v24/8388608.0;}
      else {int v32;memcpy(&v32,p,4);v=v32/2147483648.0;}
      if(ch==0)leftSample=v;if(ch==1)rightSample=v;
-     if(std::abs(v)>std::abs(sample))sample=v;
+     if(bands&&std::abs(v)>std::abs(sample))sample=v;
     }
    }
-   s->samples[s->cursor%2048]=leftSample;s->samplesRight[s->cursor%2048]=f->nChannels>1?rightSample:leftSample;s->cursor++;s->lastSample=GetTickCount64();
+   s->samples[s->cursor%2048]=leftSample;s->samplesRight[s->cursor%2048]=f->nChannels>1?rightSample:leftSample;s->cursor++;
+   s->quietFrames=(leftSample==0&&rightSample==0)?std::min(2048u,s->quietFrames+1):0;
+   if(!bands)continue;
    s->low+=a*(sample-s->low);s->mid+=b*(sample-s->mid);double v[3]={s->low,s->mid-s->low,sample-s->mid};for(int k=0;k<3;k++)energy[k]+=v[k]*v[k];total++;
   }
   hr=s->capture->ReleaseBuffer(frames);if(FAILED(hr))break;hr=s->capture->GetNextPacketSize(&packet);
  }
- if(total)for(int k=0;k<3;k++)bands[k]=static_cast<float>(std::sqrt(energy[k]/total));
+ if(bands&&total)for(int k=0;k<3;k++)bands[k]=static_cast<float>(std::sqrt(energy[k]/total));
  return hr;
 }
 
 static void Spectrum(const double* samples,unsigned cursor,unsigned rate,float* bands){
  constexpr unsigned N=2048;std::array<std::complex<double>,N> bins;
  static const auto hann=[](){std::array<double,N> values{};for(unsigned i=0;i<N;i++)values[i]=.5-.5*std::cos(2*3.141592653589793*i/(N-1));return values;}();
- for(unsigned i=0;i<N;i++)bins[i]=samples[(cursor+i)%N]*hann[i];
- for(unsigned i=1,j=0;i<N;i++){unsigned bit=N>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j)std::swap(bins[i],bins[j]);}
- for(unsigned length=2;length<=N;length<<=1){auto wlen=std::polar(1.0,-2*3.141592653589793/length);for(unsigned i=0;i<N;i+=length){std::complex<double> w=1;for(unsigned j=0;j<length/2;j++){auto u=bins[i+j],v=bins[i+j+length/2]*w;bins[i+j]=u+v;bins[i+j+length/2]=u-v;w*=wlen;}}}
- // Crop the final quarter of the former logarithmic display range, then
- // redistribute all 48 bands across the retained range.
- double upper=60*std::pow(std::min(16000.0,rate*.45)/60,.75);
- for(int i=0;i<48;i++){double lo=60*std::pow(upper/60,i/48.0),hi=60*std::pow(upper/60,(i+1)/48.0),energy=0;
-  unsigned start=std::max(1u,static_cast<unsigned>(std::ceil(lo*N/rate))),end=std::min(N/2,static_cast<unsigned>(std::ceil(hi*N/rate)));
-  if(end<=start)end=start+1;
-  for(unsigned k=start;k<end;k++)energy=std::max(energy,std::norm(bins[k]));bands[i]=static_cast<float>(std::sqrt(energy)*4/N);
+ // Fixed-size radix-2 FFT. Precompute the permutation and roots just once.
+ static const auto reverse=[](){
+  std::array<unsigned,N> indices{};
+  for(unsigned i=1;i<N;i++)indices[i]=(indices[i>>1]>>1)|((i&1)*(N/2));
+  return indices;
+ }();
+ static const auto roots=[](){
+  std::array<std::complex<double>,N/2> values{};
+  for(unsigned i=0;i<N/2;i++)values[i]=std::polar(1.0,-2*3.141592653589793*i/N);
+  return values;
+ }();
+ for(unsigned i=0;i<N;i++)bins[reverse[i]]=samples[(cursor+i)%N]*hann[i];
+ for(unsigned length=2;length<=N;length<<=1){
+  unsigned stride=N/length;
+  for(unsigned i=0;i<N;i+=length)for(unsigned j=0;j<length/2;j++){
+   auto u=bins[i+j],v=bins[i+j+length/2]*roots[j*stride];
+   bins[i+j]=u+v;bins[i+j+length/2]=u-v;
+  }
+ }
+ // A device change can change the mix rate. Retain the original log-band
+ // boundaries, recomputing them only when that rate changes.
+ thread_local unsigned cachedRate=0;
+ thread_local std::array<unsigned,49> edges{};
+ if(cachedRate!=rate){
+  double ratio=std::pow(std::min(16000.0,rate*.45)/60,.75);
+  for(unsigned i=0;i<edges.size();i++){
+   double frequency=60*std::pow(ratio,i/48.0);
+   edges[i]=std::clamp(static_cast<unsigned>(std::ceil(frequency*N/rate)),1u,N/2);
+  }
+  cachedRate=rate;
+ }
+ for(int i=0;i<48;i++){
+  double energy=0;
+  unsigned start=std::min(edges[i],N/2-1),end=std::max(edges[i+1],start+1);
+  for(unsigned k=start;k<end;k++)energy=std::max(energy,std::norm(bins[k]));
+  bands[i]=static_cast<float>(std::sqrt(energy)*4/N);
  }
 }
-API int MusicReadSpectrum(void* handle,float* bands){float coarse[3];int hr=MusicRead(handle,coarse);if(FAILED(hr))return hr;auto s=static_cast<MusicCapture*>(handle);if(GetTickCount64()-s->lastSample>45){for(int i=0;i<48;i++)bands[i]=0;return S_OK;}Spectrum(s->samples.data(),s->cursor,s->format->nSamplesPerSec,bands);if(s->format->nChannels>1){float right[48];Spectrum(s->samplesRight.data(),s->cursor,s->format->nSamplesPerSec,right);for(int i=0;i<48;i++)bands[i]=std::sqrt((bands[i]*bands[i]+right[i]*right[i])*.5f);}float gain=1;BOOL muted=FALSE;if(s->volume){s->volume->GetMasterVolumeLevelScalar(&gain);s->volume->GetMute(&muted);}for(int i=0;i<48;i++)bands[i]*=muted?0:gain;return S_OK;}
+API int MusicReadSpectrum(void* handle,float* bands){
+ int hr=MusicRead(handle,nullptr);
+ if(FAILED(hr))return hr;
+ auto s=static_cast<MusicCapture*>(handle);
+ if(s->quietFrames==2048||GetTickCount64()-s->lastSample>45){
+  std::fill_n(bands,48,0.f);
+  return S_OK;
+ }
+ float gain=1;BOOL muted=FALSE;
+ if(s->volume){s->volume->GetMasterVolumeLevelScalar(&gain);s->volume->GetMute(&muted);}
+ if(muted||gain==0){std::fill_n(bands,48,0.f);return S_OK;}
+ Spectrum(s->samples.data(),s->cursor,s->format->nSamplesPerSec,bands);
+ if(s->format->nChannels>1){
+  float right[48];Spectrum(s->samplesRight.data(),s->cursor,s->format->nSamplesPerSec,right);
+  for(int i=0;i<48;i++)bands[i]=std::sqrt((bands[i]*bands[i]+right[i]*right[i])*.5f);
+ }
+ for(int i=0;i<48;i++)bands[i]*=gain;
+ return S_OK;
+}
 API void MusicTestSpectrum(double frequency,float* bands){std::array<double,2048> data;for(unsigned i=0;i<data.size();i++)data[i]=.1*std::sin(2*3.141592653589793*frequency*i/48000);Spectrum(data.data(),0,48000,bands);}
-
-
-
-
-

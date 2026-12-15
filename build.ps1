@@ -1,3 +1,4 @@
+param([switch]$IncludeProbes)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $buildRoot = Join-Path $projectRoot '.build'
@@ -27,11 +28,10 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'Media bridge build failed.' }
   dotnet restore src/EurekaDock.csproj --configfile NuGet.Config -p:NuGetAudit=false
   if ($LASTEXITCODE -ne 0) { throw 'Restore failed' }
-  dotnet build src/EurekaDock.csproj -c Release --no-restore -o bin
+  dotnet build src/EurekaDock.csproj -c Release --no-restore -o bin -p:UseSharedCompilation=false "-p:IncludeProbes=$($IncludeProbes.IsPresent)"
   if ($LASTEXITCODE -ne 0) { throw 'Managed build failed' }
   $frameworkCompiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
   if (-not (Test-Path -LiteralPath $frameworkCompiler)) { throw '.NET Framework C# compiler not found.' }
   & $frameworkCompiler /nologo /target:winexe /win32icon:src\Assets\EurekaDock.ico /out:bin\EurekaDock.Launcher.exe /reference:System.Windows.Forms.dll launcher\PortableLauncher.cs
   if ($LASTEXITCODE -ne 0) { throw 'Portable launcher build failed.' }
 } finally { Pop-Location }
-
